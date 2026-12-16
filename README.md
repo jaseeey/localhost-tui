@@ -10,7 +10,7 @@ coding agents that use `localhost mcp`. When an agent starts a service, you see 
 This is an unofficial project. It isn't made or supported by localhost's author.
 
 ```text
-╭ Projects ────────────────╮╭ Services ────────────────────────────────────────╮
+╭ Projects ────────────────╮╭ Services ─────────────────────── K keep-alive on ╮
 │ › shop                   ││ › ● web                          running   :3000 │
 │   blog                   ││   ● api                          stopped         │
 │                          ││   ● worker                       stopped         │
@@ -42,20 +42,20 @@ Then run `localhost-tui`.
 ### Keeping services running
 
 localhost stops services once nothing that needs them is connected, such as when an agent's session ends. The desktop app
-prevents that while it is open. The keep-alive does the same without a window:
+prevents that while it is open. The keep-alive does the same without a window, as a small background service.
 
-```sh
-mkdir -p ~/.config/systemd/user
-cp systemd/localhost-tui.service ~/.config/systemd/user/
-systemctl --user enable --now localhost-tui
-```
+Press `K` to turn it on or off, or click `keep-alive` at the top of the services. Turning it on starts it now and at every
+login. Turning it off undoes both, so your services stop unless the desktop app or an agent is open. It needs systemd.
+
+Turning it on writes `~/.config/systemd/user/localhost-tui.service`, which runs the copy of localhost-tui you pressed `K`
+in. If you move or reinstall the program somewhere else, turn the keep-alive off and on again from there.
 
 If you are moving from the desktop app, quitting it stops every running service. Turn the keep-alive on, quit the app,
 then start your services again.
 
-To stop everything, run `systemctl --user stop localhost-tui` and close any agents.
+To stop everything, turn the keep-alive off and close any agents.
 
-**Before updating localhost**, stop the keep-alive. While it is connected, the old daemon keeps running and the new
+**Before updating localhost**, turn the keep-alive off. While it is connected, the old daemon keeps running and the new
 version may refuse to work with it.
 
 ## Keys and mouse
@@ -71,6 +71,7 @@ version may refuse to work with it.
 | `PgUp` `PgDn` | Scroll the logs |
 | `←` `→` | Scroll long log lines sideways when the logs have focus |
 | `w` | Turn wrapping of long log lines on or off |
+| `K` | Turn the [keep-alive](#keeping-services-running) on or off |
 | `End` | Follow the newest log lines again |
 | `Esc` | Clear the selected log text |
 | `q`, `Ctrl+C` | Quit |
