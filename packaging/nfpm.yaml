@@ -1,0 +1,31 @@
+# The deb, rpm and Arch Linux packages, built by https://nfpm.goreleaser.com from the top of the repository.
+name: localhost-tui
+arch: amd64
+version: ${VERSION}
+release: 1
+maintainer: jaseeey <jaseeey@users.noreply.github.com>
+description: An unofficial terminal interface for localhost, the local development process manager
+homepage: https://github.com/jaseeey/localhost-tui
+license: MIT
+section: devel
+priority: optional
+umask: 0o022
+# For copying from the logs, on Wayland and X11.
+suggests:
+  - wl-clipboard
+  - xclip
+contents:
+  - src: target/x86_64-unknown-linux-musl/release/localhost-tui
+    dst: /usr/bin/localhost-tui
+  - src: README.md
+    dst: /usr/share/doc/localhost-tui/README.md
+  - src: LICENSE
+    dst: /usr/share/doc/localhost-tui/copyright
+    packager: deb
+  - src: LICENSE
+    dst: /usr/share/licenses/localhost-tui/LICENSE
+    type: license
+    packager: rpm
+  - src: LICENSE
+    dst: /usr/share/licenses/localhost-tui/LICENSE
+    packager: archlinux

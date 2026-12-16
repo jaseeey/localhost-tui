@@ -23,25 +23,39 @@ You need:
 - **The `localhost` command.** localhost's own `.deb` and `.rpm` packages include it. On Arch Linux and others, use its
   AppImage: open the desktop app once and choose **Settings › Agents › Use localhost in a terminal › Add to PATH**.
 
-### Any Linux distribution
+Then install the latest release, with your distribution's package or the script.
 
-Install the latest release in `~/.local/bin`:
+### Debian and Ubuntu
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/jaseeey/localhost-tui/main/install.sh | sh
+curl -fLO https://github.com/jaseeey/localhost-tui/releases/latest/download/localhost-tui-x86_64.deb
+sudo apt install ./localhost-tui-x86_64.deb
 ```
 
-The [script](install.sh) checks the download against its published checksum and doesn't need `sudo`. You can also download
-the program yourself from the [releases page](https://github.com/jaseeey/localhost-tui/releases).
+### Fedora
+
+```sh
+curl -fLO https://github.com/jaseeey/localhost-tui/releases/latest/download/localhost-tui-x86_64.rpm
+sudo dnf install ./localhost-tui-x86_64.rpm
+```
 
 ### Arch Linux
-
-Download the package from the latest release and install it with pacman:
 
 ```sh
 curl -fLO https://github.com/jaseeey/localhost-tui/releases/latest/download/localhost-tui-x86_64.pkg.tar.zst
 sudo pacman -U localhost-tui-x86_64.pkg.tar.zst
 ```
+
+### Any other distribution
+
+This installs it in `~/.local/bin`, without `sudo`:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/jaseeey/localhost-tui/main/install.sh | sh
+```
+
+The [script](install.sh) checks the download against its published checksum. You can also download the program yourself
+from the [releases page](https://github.com/jaseeey/localhost-tui/releases).
 
 ### From source
 
@@ -53,7 +67,7 @@ cargo install --locked --git https://github.com/jaseeey/localhost-tui
 
 ### Updating
 
-Install it again the same way. `pacman -Syu` doesn't update the Arch package, as it isn't in a repository.
+Install it again the same way. The packages aren't in a repository, so your system's own updates don't include them.
 
 To get a particular release with the script, add its version:
 
@@ -68,7 +82,9 @@ Turn the [keep-alive](#keeping-services-running) off, then delete the program:
 | Installed with | Remove with |
 |---|---|
 | The script | `rm ~/.local/bin/localhost-tui` |
-| pacman | `sudo pacman -R localhost-tui-bin` |
+| apt | `sudo apt remove localhost-tui` |
+| dnf | `sudo dnf remove localhost-tui` |
+| pacman | `sudo pacman -R localhost-tui` |
 | Cargo | `cargo uninstall localhost-tui` |
 
 If you ever turned the keep-alive on, delete its service file too:
@@ -193,7 +209,7 @@ The tests run localhost's real daemon code on a temporary folder, and drive the 
 presses and mouse events. They don't touch your own projects. `cargo run` does use them.
 
 To release a version, set it in `Cargo.toml`, run `cargo check` to update `Cargo.lock`, commit both, then push a matching
-tag such as `v0.1.0`. GitHub tests and builds it, packages it for Arch Linux, and drafts a release for you to publish.
+tag such as `v0.1.0`. GitHub tests and builds it, makes the packages, and drafts a release for you to publish.
 
 ## Licence
 

@@ -18,7 +18,8 @@ jobs:
       # Needs nothing from the system it runs on, so it works on any Linux distribution.
       CARGO_BUILD_TARGET: x86_64-unknown-linux-musl
       RUSTUP_TOOLCHAIN: stable
-      ARCHIVE: localhost-tui-x86_64-linux.tar.gz
+      # v2.49.2
+      NFPM: goreleaser/nfpm@sha256:e99e1949b642d2062086ad5d26e83259ff063ee5e05d7dfec2d031af6d3e9c61
     steps:
       - uses: actions/checkout@v7
       - run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --target "$CARGO_BUILD_TARGET"
@@ -31,41 +32,31 @@ jobs:
           fi
       - run: cargo test --locked --release
       - run: cargo build --locked --release
-      - run: tar -czf "$ARCHIVE" LICENSE README.md -C "target/$CARGO_BUILD_TARGET/release" localhost-tui
+      - name: Package it
+        run: |
+          mkdir release
+          tar -czf release/localhost-tui-x86_64-linux.tar.gz LICENSE README.md \
+            -C "target/$CARGO_BUILD_TARGET/release" localhost-tui
+          for package in deb:deb rpm:rpm archlinux:pkg.tar.zst; do
+            docker run --rm -v "$PWD:/work" -w /work -e VERSION="${GITHUB_REF_NAME#v}" "$NFPM" package \
+              -f packaging/nfpm.yaml -p "${package%%:*}" -t "release/localhost-tui-x86_64.${package#*:}"
+          done
       - uses: actions/upload-artifact@v7
         with:
-          name: ${{ env.ARCHIVE }}
-          path: ${{ env.ARCHIVE }}
-          if-no-files-found: error
-
-  arch:
-    name: Package for Arch Linux
-    needs: build
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    container: archlinux:base-devel
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/download-artifact@v8
-        with:
-          merge-multiple: true
-      - run: packaging/arch/build.sh "${GITHUB_REF_NAME#v}" localhost-tui-x86_64-linux.tar.gz
-      - uses: actions/upload-artifact@v7
-        with:
-          name: localhost-tui-x86_64.pkg.tar.zst
-          path: localhost-tui-x86_64.pkg.tar.zst
+          name: release
+          path: release/
           if-no-files-found: error
 
   draft:
     name: Draft the release
-    needs: [build, arch]
+    needs: build
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
       - uses: actions/download-artifact@v8
         with:
-          merge-multiple: true
+          name: release
       - run: sha256sum localhost-tui-* | tee SHA256SUMS
       - run: gh release create "$GITHUB_REF_NAME" --draft --verify-tag --generate-notes localhost-tui-* SHA256SUMS
         env:
