@@ -215,7 +215,7 @@ async fn a_stored_secret_is_shown_on_request_and_survives_saving() {
 
     press(&mut session, KeyCode::Char('e'));
     type_text(&mut session, "site");
-    assert!(screen(&mut session.app).contains("saved, type to replace"));
+    assert!(screen(&mut session.app).contains("(saved)"));
     save(&mut session).await;
     assert_eq!(library.secret_value("TOKEN", VariableLayer::Service(web)).unwrap().as_deref(), Some("hunter2"));
 

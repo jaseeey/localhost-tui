@@ -79,22 +79,22 @@ impl Fields for EnvironmentForm {
     }
 
     fn rows(&self) -> Vec<Row<'_>> {
-        let mut rows = vec![Row::Heading("Project variables".into())];
-        rows.push(Row::Note("Every service gets these. A service's own variables override them.".into()));
-        rows.extend(self.variables.rows(""));
-        rows.push(Row::Heading("Profiles".into()));
-        rows.push(Row::Note("The active profile's variables override all the others.".into()));
+        let mut rows = vec![Row::Heading("Project variables", "for every service that doesn't set its own")];
+        rows.extend(self.variables.rows("Variables"));
+        rows.push(Row::Gap);
+        rows.push(Row::Heading("Profiles", "the active one overrides everything else"));
         for profile in &self.profiles {
             let cells = vec![
                 Cell::text(CellId::ProfileName(profile.id), &profile.name, "Testing"),
                 Cell::check(CellId::IsActiveProfile(profile.id), self.active_id == Some(profile.id), "active"),
                 Cell::button(CellId::RemoveProfile(profile.id), "remove profile"),
             ];
+            rows.push(Row::Gap);
             rows.push(Row::Cells("Profile", cells));
-            rows.extend(profile.variables.rows(""));
+            rows.extend(profile.variables.rows("Variables"));
         }
+        rows.push(Row::Gap);
         rows.push(Row::Cells("", vec![Cell::button(CellId::AddProfile, "+ Add profile")]));
-        rows.push(Row::Note("Running services get changes when they restart.".into()));
         rows
     }
 

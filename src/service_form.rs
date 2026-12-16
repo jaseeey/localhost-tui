@@ -98,18 +98,13 @@ impl ServiceForm {
         if port.is_empty() {
             return vec![Row::Cells("Port", cells)];
         }
-        cells.push(Cell::check(
-            CellId::PortCanChange,
-            self.port_can_change,
-            "can use the next free port if it's taken",
-        ));
+        cells.push(Cell::check(CellId::PortCanChange, self.port_can_change, "can change if it's taken"));
         let mut rows = vec![Row::Cells("Port", cells)];
         if self.variables.has("PORT") {
             rows.push(Row::Note("This port replaces the PORT variable below.".into()));
         }
         if self.port_can_change && !Service::command_line_uses_port(self.command_line.text()) {
-            let note = "The command doesn't mention $PORT. If it ignores PORT, don't let the port change.";
-            rows.push(Row::Note(note.into()));
+            rows.push(Row::Note("The command doesn't use $PORT, so it may ignore a changed port.".into()));
         }
         rows
     }
@@ -139,7 +134,7 @@ impl ServiceForm {
     }
 
     fn manual_rows(&self) -> Vec<Row<'_>> {
-        let cell = Cell::check(CellId::IsManual, self.is_manual, "starting the whole project skips this service");
+        let cell = Cell::check(CellId::IsManual, self.is_manual, "skipped when starting the whole project");
         let mut rows = vec![Row::Cells("Manual", vec![cell])];
         if self.is_manual && !self.dependents.is_empty() {
             rows.push(Row::Note(format!("It still starts when needed by {}.", self.dependents.join(", "))));
@@ -181,6 +176,7 @@ impl Fields for ServiceForm {
         let mut rows = vec![
             Row::Cells("Name", vec![Cell::text(CellId::Name, &self.name, "Web")]),
             Row::Cells("Key", vec![Cell::text(CellId::Key, &self.key, "web")]),
+            Row::Gap,
             Row::Cells(
                 "Folder",
                 vec![Cell::text(CellId::Folder, &self.working_directory, ". is the project's folder")],
@@ -192,12 +188,14 @@ impl Fields for ServiceForm {
             ),
         ];
         rows.extend(self.python_rows());
+        rows.push(Row::Gap);
         rows.extend(self.port_rows());
         rows.push(Row::Cells("URL", vec![Cell::text(CellId::Url, &self.url, url)]));
+        rows.push(Row::Gap);
         rows.extend(self.dependency_rows());
         rows.extend(self.manual_rows());
+        rows.push(Row::Gap);
         rows.extend(self.variables.rows("Variables"));
-        rows.push(Row::Note("If the service is running, changes apply when it restarts.".into()));
         rows
     }
 

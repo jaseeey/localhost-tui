@@ -1,17 +1,21 @@
 use ratatui::Frame;
-use ratatui::layout::{Constraint, Layout, Margin, Position, Rect};
-use ratatui::style::{Color, Style, Stylize};
+use ratatui::layout::{Constraint, Layout, Position, Rect};
+use ratatui::style::{Color, Modifier, Style, Stylize};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, Paragraph, Wrap};
+use ratatui::widgets::{Block, BorderType, Padding, Paragraph, Wrap};
 
 use crate::app::{App, Button};
 use crate::editor::{Cell, CellId, Control, Editor, Row};
 use crate::ui::{draw_button, draw_question, text_height};
 
-const LABEL_WIDTH: u16 = 12;
+const LABEL_WIDTH: u16 = 13;
+/// Shorter terminals need every row for the fields.
+const ROOMY_HEIGHT: u16 = 20;
 const CELL_GAP: u16 = 2;
 const PROBLEM_LINE_LIMIT: u16 = 4;
-const FIELD: Style = Style::new().bg(Color::Indexed(236));
+const WIDEST_FORM: u16 = 100;
+/// Underlined rather than shaded, to be readable on light and dark terminals.
+const FIELD: Style = Style::new().add_modifier(Modifier::UNDERLINED);
 
 /// A cell's place, counted in lines from the top of the whole form.
 struct Placed<'a> {
@@ -22,15 +26,23 @@ struct Placed<'a> {
 
 enum Content<'a> {
     Cells(&'static str, Vec<Cell<'a>>),
-    Text(Line<'static>),
+    Heading(Line<'static>),
+    /// About the field above, so it lines up with the fields.
+    Note(Line<'static>),
 }
 
 /// Draws the open form over the whole screen and records where its cells and buttons are.
 pub fn draw_editor(frame: &mut Frame, app: &mut App, area: Rect) {
     let Some(mut editor) = app.editor.take() else { return };
-    let block = Block::bordered().border_style(Color::Cyan).title(format!(" {} ", editor.form.fields().title()));
-    let inner = block.inner(area).inner(Margin::new(1, 0));
-    frame.render_widget(block, area);
+    let form_area = area.centered_horizontally(Constraint::Max(WIDEST_FORM));
+    let padding = if form_area.height < ROOMY_HEIGHT { Padding::horizontal(1) } else { Padding::new(2, 2, 1, 0) };
+    let block = Block::bordered()
+        .border_type(BorderType::Rounded)
+        .border_style(Color::Cyan)
+        .title(format!(" {} ", editor.form.fields().title()).cyan().bold())
+        .padding(padding);
+    let inner = block.inner(form_area);
+    frame.render_widget(block, form_area);
     let problem = editor.error.as_ref().map(|error| Line::from(error.replace('\n', " ")).red());
     let problem_height = problem.as_ref().map_or(0, |line| text_height(line, inner.width).min(PROBLEM_LINE_LIMIT));
     let [fields, problem_area, footer] =
@@ -63,7 +75,7 @@ fn draw_fields(frame: &mut Frame, editor: &mut Editor, area: Rect) -> Vec<(Rect,
         && let Some(line) = focused_line(&rows, editor.focus)
     {
         // The first cell brings the heading above it into view.
-        let is_first = rows.iter().filter(|row| row.line < line).all(|row| matches!(row.content, Content::Text(_)));
+        let is_first = rows.iter().filter(|row| row.line < line).all(|row| !matches!(row.content, Content::Cells(..)));
         scroll = if is_first { 0 } else { scroll.clamp((line + 1).saturating_sub(height), line) };
     }
     let has_cursor = !editor.is_saving && !editor.is_discarding;
@@ -73,19 +85,23 @@ fn draw_fields(frame: &mut Frame, editor: &mut Editor, area: Rect) -> Vec<(Rect,
             continue;
         };
         let row_area = Rect { y: area.y + top as u16, height: row.height, ..area };
+        let [label_area, controls] =
+            Layout::horizontal([Constraint::Length(LABEL_WIDTH), Constraint::Fill(1)]).spacing(1).areas(row_area);
         match row.content {
-            Content::Text(text) => frame.render_widget(Paragraph::new(text).wrap(Wrap { trim: true }), row_area),
+            Content::Heading(text) => frame.render_widget(text, row_area),
+            Content::Note(text) => frame.render_widget(Paragraph::new(text).wrap(Wrap { trim: true }), controls),
             Content::Cells(label, row_cells) => {
-                let [label_area, controls] = Layout::horizontal([Constraint::Length(LABEL_WIDTH), Constraint::Fill(1)])
-                    .spacing(1)
-                    .areas(row_area);
-                frame.render_widget(label.dim(), label_area);
+                let has_focus = has_cursor && row_cells.iter().any(|cell| cell.id == editor.focus);
+                let label = if has_focus { label.cyan().bold() } else { label.dim() };
+                frame.render_widget(label, label_area);
                 let widths = row_cells.iter().map(|cell| cell.width);
                 let areas = Layout::horizontal(widths).spacing(CELL_GAP).split(controls);
                 for (cell, cell_area) in row_cells.iter().zip(areas.iter()) {
                     let is_focused = has_cursor && cell.id == editor.focus;
                     draw_cell(frame, cell, *cell_area, is_focused);
-                    cells.push((*cell_area, cell.id));
+                    if cell.can_focus() {
+                        cells.push((*cell_area, cell.id));
+                    }
                 }
             }
         }
@@ -96,33 +112,35 @@ fn draw_fields(frame: &mut Frame, editor: &mut Editor, area: Rect) -> Vec<(Rect,
 }
 
 fn place(rows: Vec<Row<'_>>, width: u16) -> Vec<Placed<'_>> {
+    let note_width = width.saturating_sub(LABEL_WIDTH + 1);
     let mut line = 0;
-    rows.into_iter()
-        .enumerate()
-        .map(|(index, row)| {
-            if index > 0 && matches!(row, Row::Heading(_)) {
+    let mut placed = Vec::new();
+    for row in rows {
+        let (content, height) = match row {
+            Row::Gap => {
                 line += 1;
+                continue;
             }
-            let content = match row {
-                Row::Cells(label, cells) => Content::Cells(label, cells),
-                Row::Heading(text) => Content::Text(Line::from(text).bold()),
-                Row::Note(text) => Content::Text(Line::from(text).dim().italic()),
-            };
-            let height = match &content {
-                Content::Cells(..) => 1,
-                Content::Text(text) => text_height(text, width),
-            };
-            let placed = Placed { line, height, content };
-            line += usize::from(height);
-            placed
-        })
-        .collect()
+            Row::Cells(label, cells) => (Content::Cells(label, cells), 1),
+            Row::Heading(title, about) => {
+                (Content::Heading(Line::from(vec![title.bold(), Span::raw("  "), about.dim()])), 1)
+            }
+            Row::Note(text) => {
+                let text = Line::from(text).dim();
+                let height = text_height(&text, note_width);
+                (Content::Note(text), height)
+            }
+        };
+        placed.push(Placed { line, height, content });
+        line += usize::from(height);
+    }
+    placed
 }
 
 fn focused_line(rows: &[Placed], focus: CellId) -> Option<usize> {
     let has_focus = |row: &&Placed| match &row.content {
         Content::Cells(_, cells) => cells.iter().any(|cell| cell.id == focus),
-        Content::Text(_) => false,
+        Content::Heading(_) | Content::Note(_) => false,
     };
     rows.iter().find(has_focus).map(|row| row.line)
 }
@@ -143,6 +161,7 @@ fn draw_cell(frame: &mut Frame, cell: &Cell, area: Rect, is_focused: bool) {
             let label = if *is_enabled { Span::raw(label.clone()) } else { label.clone().dim() };
             frame.render_widget(Line::from(vec![Span::styled(mark, highlight), Span::raw(" "), label]), area);
         }
+        Control::Space => {}
         Control::Button(label) => frame.render_widget(Span::styled(*label, highlight.fg(Color::Cyan)), area),
     }
 }

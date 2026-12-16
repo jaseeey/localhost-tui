@@ -1,28 +1,25 @@
 use localhost_core::ServiceState;
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Margin, Rect, Size};
-use ratatui::style::{Color, Modifier, Style, Stylize};
+use ratatui::style::{Color, Style, Stylize};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, Cell, Clear, Paragraph, Row, Table, TableState, Wrap};
+use ratatui::widgets::{Block, BorderType, Clear, Padding, Paragraph, Row, Table, TableState, Wrap};
 
 use crate::app::{App, Button, Pane, Question};
 use crate::editor::CellId;
 use crate::editor_view::draw_editor;
 
 const MINIMUM_SIZE: Size = Size { width: 40, height: 10 };
-const BUTTONS: [(&str, Button); 10] = [
-    ("s start", Button::Start),
-    ("x stop", Button::Stop),
-    ("r restart", Button::Restart),
-    ("S start all", Button::StartAll),
-    ("X stop all", Button::StopAll),
-    ("a add", Button::Add),
-    ("e edit", Button::Edit),
-    ("d delete", Button::Delete),
-    ("v variables", Button::Environment),
-    ("q quit", Button::Quit),
-];
+const SERVICE_BUTTONS: &[(&str, Button)] =
+    &[("s start", Button::Start), ("x stop", Button::Stop), ("r restart", Button::Restart)];
+const PROJECT_BUTTONS: &[(&str, Button)] =
+    &[("S start all", Button::StartAll), ("X stop all", Button::StopAll), ("v variables", Button::Environment)];
+const EDIT_BUTTONS: &[(&str, Button)] =
+    &[("a add", Button::Add), ("e edit", Button::Edit), ("d delete", Button::Delete)];
+const QUIT_BUTTONS: &[(&str, Button)] = &[("q quit", Button::Quit)];
 const BUTTON_GAP: u16 = 2;
+const GROUP_GAP: u16 = 4;
+const SMALLEST_LIST: u16 = 5;
 const QUESTION_WIDTH: u16 = 64;
 const NOTICE_LINE_LIMIT: u16 = 3;
 
@@ -53,14 +50,14 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
         draw_editor(frame, app, area);
         return;
     }
-    let buttons = place_buttons(area.width);
+    let buttons = place_buttons(app.focus, area.width);
     let footer_height = buttons.last().map_or(0, |(button, _, _)| button.bottom());
-    let notice = notice(app);
-    let notice_height = notice.as_ref().map_or(0, |line| text_height(line, area.width).min(NOTICE_LINE_LIMIT));
-    let [lists, logs, notice_area, footer] = Layout::vertical([
-        Constraint::Length((area.height / 3).max(4)),
+    let problem = app.message.as_ref().map(|message| Line::from(message.replace('\n', " ")).red());
+    let problem_height = problem.as_ref().map_or(0, |line| text_height(line, area.width).min(NOTICE_LINE_LIMIT));
+    let [lists, logs, problem_area, footer] = Layout::vertical([
+        Constraint::Length(list_height(app, area.height)),
         Constraint::Fill(1),
-        Constraint::Length(notice_height),
+        Constraint::Length(problem_height),
         Constraint::Length(footer_height),
     ])
     .areas(area);
@@ -68,8 +65,8 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
     draw_projects(frame, app, projects);
     draw_services(frame, app, services);
     draw_logs(frame, app, logs);
-    if let Some(notice) = notice {
-        frame.render_widget(Paragraph::new(notice).wrap(Wrap { trim: true }), notice_area);
+    if let Some(problem) = problem {
+        frame.render_widget(Paragraph::new(problem).wrap(Wrap { trim: true }), problem_area);
     }
     for (button, label, action) in buttons {
         let button = Rect { y: footer.y + button.y, ..button };
@@ -81,36 +78,47 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
     }
 }
 
-/// Lays the footer's buttons out from row 0, on as many rows as `width` needs.
-fn place_buttons(width: u16) -> Vec<(Rect, &'static str, Button)> {
+/// Tall enough for the Project with the most Services, so it stays the same when another is selected.
+fn list_height(app: &App, height: u16) -> u16 {
+    let longest = app.projects().iter().map(|project| project.services.len()).max().unwrap_or_default();
+    let rows = longest.max(app.projects().len()) as u16;
+    (rows + 2).clamp(SMALLEST_LIST, (height / 2).max(SMALLEST_LIST))
+}
+
+/// Lays out the buttons for the focused pane from row 0, on as many rows as `width` needs.
+fn place_buttons(focus: Pane, width: u16) -> Vec<(Rect, &'static str, Button)> {
+    let pane_buttons = if focus == Pane::Projects { PROJECT_BUTTONS } else { SERVICE_BUTTONS };
     let (mut x, mut y) = (0, 0);
-    BUTTONS
-        .into_iter()
-        .map(|(label, button)| {
+    let mut placed = Vec::new();
+    for group in [pane_buttons, EDIT_BUTTONS, QUIT_BUTTONS] {
+        for (label, button) in group {
             let length = label.len() as u16;
             if x + length > width {
                 (x, y) = (0, y + 1);
             }
-            let area = Rect::new(x, y, length, 1);
+            placed.push((Rect::new(x, y, length, 1), *label, *button));
             x += length + BUTTON_GAP;
-            (area, label, button)
-        })
-        .collect()
-}
-
-fn notice(app: &App) -> Option<Line<'static>> {
-    match &app.message {
-        Some(message) => Some(Line::from(message.replace('\n', " ")).red()),
-        None if app.notice.is_some() => app.notice.clone().map(|notice| Line::from(notice).green()),
-        None if !app.is_keep_alive_on => Some(Line::from("keep-alive off: quitting may stop services").yellow()),
-        None => None,
+        }
+        x += GROUP_GAP - BUTTON_GAP;
     }
+    placed
 }
 
-/// How many rows a text needs when wrapped at words, or one more.
+/// How many rows a text needs when wrapped at words.
 pub fn text_height(line: &Line, width: u16) -> u16 {
-    let rows = line.width().div_ceil(width.max(1).into());
-    (if rows > 1 { rows + 1 } else { rows }) as u16
+    let width = usize::from(width.max(1));
+    let text = line.to_string();
+    let words = text.split_whitespace().map(|word| Span::raw(word).width());
+    let (mut rows, mut column) = (1, 0);
+    for word in words {
+        if column > 0 && column + 1 + word > width {
+            (rows, column) = (rows + 1, 0);
+        }
+        // A word too long for a row is split over several.
+        rows += word.saturating_sub(1) / width;
+        column += word + usize::from(column > 0);
+    }
+    rows as u16
 }
 
 fn draw_projects(frame: &mut Frame, app: &mut App, area: Rect) {
@@ -132,10 +140,16 @@ fn draw_services(frame: &mut Frame, app: &mut App, area: Rect) {
             let run_port = status.run.as_ref().filter(|_| status.state.is_active()).and_then(|run| run.port);
             let port = run_port.or(service.port).map(|port| format!(":{port}")).unwrap_or_default();
             let (state, color) = describe_state(status.state);
-            Row::new([Cell::from(service.name.clone()), Cell::from(Span::styled(state, color)), Cell::from(port)])
+            Row::new([
+                Line::styled("●", color),
+                Line::raw(service.name.clone()),
+                Line::styled(state, color),
+                Line::raw(port).right_aligned(),
+            ])
         })
         .collect();
-    let table = Table::new(rows, [Constraint::Fill(1), Constraint::Length(8), Constraint::Length(6)]);
+    let table =
+        Table::new(rows, [Constraint::Length(1), Constraint::Fill(1), Constraint::Length(8), Constraint::Length(6)]);
     let selected = app.service_index();
     let (inner, offset) =
         draw_list(frame, app, area, Pane::Services, table, selected, app.regions.service_offset, "No services");
@@ -156,14 +170,17 @@ fn draw_list(
     empty_text: &'static str,
 ) -> (Rect, usize) {
     let title = if pane == Pane::Projects { " Projects " } else { " Services " };
-    let block = pane_block(app, pane, title.into());
+    let mut block = pane_block(app, pane, title.into());
+    if pane == Pane::Services && !app.is_keep_alive_on {
+        block = block.title(Line::from(" keep-alive off ").yellow().right_aligned());
+    }
     let inner = block.inner(area);
     if selected.is_none() {
         frame.render_widget(Paragraph::new(empty_text.dim()).block(block), area);
         return (inner, 0);
     }
-    let highlight = if app.focus == pane { Modifier::REVERSED } else { Modifier::BOLD };
-    let table = table.block(block).row_highlight_style(highlight).highlight_symbol("> ");
+    let highlight = if app.focus == pane { Style::new().fg(Color::Black).bg(Color::Cyan) } else { Style::new().bold() };
+    let table = table.block(block).row_highlight_style(highlight).highlight_symbol("› ");
     let mut state = TableState::new().with_offset(offset).with_selected(selected);
     frame.render_stateful_widget(table, area, &mut state);
     (inner, state.offset())
@@ -171,8 +188,13 @@ fn draw_list(
 
 fn draw_logs(frame: &mut Frame, app: &mut App, area: Rect) {
     let name = app.selected_service().map(|service| format!(": {}", service.name)).unwrap_or_default();
-    let hint = if app.log.is_following() { "" } else { "(End follows) " };
-    let block = pane_block(app, Pane::Logs, format!(" Logs{name} {hint}"));
+    let mut block = pane_block(app, Pane::Logs, format!(" Logs{name} "));
+    if !app.log.is_following() {
+        block = block.title(Line::from(" paused, End for latest ").yellow().right_aligned());
+    }
+    if let Some(notice) = &app.notice {
+        block = block.title_bottom(Line::from(format!(" {notice} ")).green().right_aligned());
+    }
     let inner = block.inner(area);
     let lines = app.log.visible(inner.height.into());
     frame.render_widget(Paragraph::new(lines).scroll((0, app.log.column())).block(block), area);
@@ -181,7 +203,8 @@ fn draw_logs(frame: &mut Frame, app: &mut App, area: Rect) {
 
 fn pane_block(app: &App, pane: Pane, title: String) -> Block<'static> {
     let color = if app.focus == pane { Color::Cyan } else { Color::DarkGray };
-    Block::bordered().border_style(color).title(title)
+    let title = if app.focus == pane { title.cyan().bold() } else { title.into() };
+    Block::bordered().border_type(BorderType::Rounded).border_style(color).padding(Padding::horizontal(1)).title(title)
 }
 
 fn describe_state(state: ServiceState) -> (&'static str, Color) {
@@ -220,7 +243,7 @@ pub fn draw_question(frame: &mut Frame, app: &mut App, area: Rect, question: &st
     let height = text_height(&question, width.saturating_sub(4));
     let popup = area.centered(Constraint::Length(width), Constraint::Length(height + 4));
     frame.render_widget(Clear, popup);
-    frame.render_widget(Block::bordered().border_style(Color::Yellow), popup);
+    frame.render_widget(Block::bordered().border_type(BorderType::Rounded).border_style(Color::Yellow), popup);
     let [question_area, _, answers] =
         Layout::vertical([Constraint::Fill(1), Constraint::Max(1), Constraint::Length(1)])
             .areas(popup.inner(Margin::new(2, 1)));
@@ -332,7 +355,7 @@ mod tests {
         let mut app = App::new(projects, HashMap::new());
         app.select_project(49);
 
-        assert!(screen(&mut app, 80, 24).contains("> project-49"));
+        assert!(screen(&mut app, 80, 24).contains("› project-49"));
     }
 
     #[test]

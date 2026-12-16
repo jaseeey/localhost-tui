@@ -10,16 +10,16 @@ coding agents that use `localhost mcp`. When an agent starts a service, you see 
 This is an unofficial project. It isn't made or supported by localhost's author.
 
 ```text
-┌ Projects ───────────────┐┌ Services ─────────────────────────────────────────┐
-│> shop                   ││> web                               running  :3000 │
-│  blog                   ││  api                               stopped        │
-└─────────────────────────┘└───────────────────────────────────────────────────┘
-┌ Logs: web ───────────────────────────────────────────────────────────────────┐
-│ready in 412 ms                                                               │
+╭ Projects ────────────────╮╭ Services ────────────────────────────────────────╮
+│ › shop                   ││ › ● web                          running   :3000 │
+│   blog                   ││   ● api                          stopped         │
+│                          ││   ● worker                       stopped         │
+╰──────────────────────────╯╰──────────────────────────────────────────────────╯
+╭ Logs: web ───────────────────────────────────────────────────────────────────╮
+│ ready in 412 ms                                                              │
 │                                                                              │
-└──────────────────────────────────────────────────────────────────────────────┘
-s start  x stop  r restart  S start all  X stop all  a add  e edit  d delete
-v variables  q quit
+╰──────────────────────────────────────────────────────────────────────────────╯
+s start  x stop  r restart    a add  e edit  d delete    q quit
 ```
 
 ## Requirements
@@ -73,6 +73,8 @@ version may refuse to work with it.
 | `End` | Follow the newest log lines again |
 | `Esc` | Clear the selected log text |
 | `q`, `Ctrl+C` | Quit |
+
+The buttons along the bottom are the ones for the pane with focus. Every key works from any pane.
 
 You can also click a project, a service or any button, and use the wheel over a list or the logs.
 

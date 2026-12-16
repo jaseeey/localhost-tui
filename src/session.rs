@@ -197,9 +197,14 @@ impl Session {
                 return;
             }
         };
-        self.app.editor = None;
+        let editor = self.app.editor.take();
+        let is_environment = editor.is_some_and(|editor| matches!(editor.form, Form::Environment(_)));
         let is_running = saved.service_id.is_some_and(|id| self.app.status(id).state.is_active());
-        let hint = if is_running { ". Restart it to apply the changes" } else { "" };
+        let hint = match saved.service_id {
+            Some(_) if is_running => ". Restart it to apply the changes",
+            None if is_environment => ". Restart running services to apply it",
+            _ => "",
+        };
         self.app.notice = Some(format!("Saved {}{hint}", saved.name));
         self.apply(Update::Projects);
         if let Some(action) = self.app.select(saved.project_id, saved.service_id) {

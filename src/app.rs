@@ -896,15 +896,19 @@ mod tests {
     #[test]
     fn every_footer_button_does_what_its_key_does() {
         let projects = fixtures::projects();
-        let labels = ["s start", "x stop", "r restart", "S start all", "X stop all", "q quit"];
-        for label in labels {
+        let project_labels = ["S start all", "X stop all", "v variables", "a add", "e edit", "d delete", "q quit"];
+        let service_labels = ["s start", "x stop", "r restart", "a add", "e edit", "d delete", "q quit"];
+        let labels = project_labels.map(|label| (Pane::Projects, label)).into_iter();
+        for (pane, label) in labels.chain(service_labels.map(|label| (Pane::Services, label))) {
             let mut clicked = App::new(projects.clone(), HashMap::new());
             let mut typed = App::new(projects.clone(), HashMap::new());
+            (clicked.focus, typed.focus) = (pane, pane);
 
             let expected = typed.handle_key(key(KeyCode::Char(label.chars().next().unwrap())));
 
             assert_eq!(click_on(&mut clicked, label), expected, "{label}");
             assert_eq!(clicked.confirming, typed.confirming, "{label}");
+            assert_eq!(clicked.editor.is_some(), typed.editor.is_some(), "{label}");
         }
     }
 

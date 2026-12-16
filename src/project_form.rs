@@ -108,10 +108,11 @@ impl ProjectForm {
             let note = "No services recognised in this folder. Add the project, then add its services yourself.";
             return vec![Row::Note(note.into())];
         }
-        let mut rows = vec![Row::Heading("Found in this folder. Tick the services to add, then save.".into())];
+        let mut rows = vec![Row::Gap, Row::Heading("Found in this folder", "tick the services to add, then save")];
         for (index, suggestion) in suggestions.iter().enumerate() {
             if index > 0 && suggestions[index - 1].service.is_recommended && !suggestion.service.is_recommended {
-                rows.push(Row::Heading("Also found".into()));
+                rows.push(Row::Gap);
+                rows.push(Row::Heading("Also found", "less likely to be services"));
             }
             let ServiceSuggestion { name, command_line, found_in, .. } = &suggestion.service;
             let label = format!("{name}: {command_line} ({found_in})");

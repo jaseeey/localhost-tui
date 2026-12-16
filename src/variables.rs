@@ -163,20 +163,23 @@ impl Variable {
     }
 
     fn cells(&self) -> Vec<Cell<'_>> {
-        let placeholder = if self.is_value_known { "value" } else { "saved, type to replace" };
+        let placeholder = if self.is_value_known { "value" } else { "(saved)" };
         let value = Control::Text {
             input: &self.value,
             placeholder: placeholder.into(),
             is_masked: self.is_secret && !self.is_revealed,
         };
         let mut cells = vec![
-            Cell::text(CellId::VariableName(self.id), &self.name, "NAME").width(Constraint::Fill(2)),
-            Cell::new(CellId::VariableValue(self.id), value).width(Constraint::Fill(3)),
+            Cell::text(CellId::VariableName(self.id), &self.name, "NAME").width(Constraint::Fill(3)),
+            Cell::new(CellId::VariableValue(self.id), value).width(Constraint::Fill(4)),
             Cell::check(CellId::IsSecret(self.id), self.is_secret, "secret"),
         ];
-        if self.is_secret {
-            cells.push(Cell::button(CellId::Reveal(self.id), if self.is_revealed { "hide" } else { "show" }));
-        }
+        let reveal = match (self.is_secret, self.is_revealed) {
+            (false, _) => Control::Space,
+            (true, false) => Control::Button("show"),
+            (true, true) => Control::Button("hide"),
+        };
+        cells.push(Cell::new(CellId::Reveal(self.id), reveal).width(Constraint::Length(4)));
         cells.push(Cell::button(CellId::RemoveVariable(self.id), "remove"));
         cells
     }

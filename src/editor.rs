@@ -78,8 +78,10 @@ pub enum CellId {
 
 pub enum Row<'a> {
     Cells(&'static str, Vec<Cell<'a>>),
-    Heading(String),
+    /// A title and a few words about what follows.
+    Heading(&'static str, &'static str),
     Note(String),
+    Gap,
 }
 
 pub struct Cell<'a> {
@@ -89,9 +91,19 @@ pub struct Cell<'a> {
 }
 
 pub enum Control<'a> {
-    Text { input: &'a TextInput, placeholder: String, is_masked: bool },
-    Check { is_on: bool, is_enabled: bool, label: String },
+    Text {
+        input: &'a TextInput,
+        placeholder: String,
+        is_masked: bool,
+    },
+    Check {
+        is_on: bool,
+        is_enabled: bool,
+        label: String,
+    },
     Button(&'static str),
+    /// Keeps the cells after it in line with the rows around. It can't have the focus.
+    Space,
 }
 
 /// A change to save, made from a form.
@@ -223,8 +235,10 @@ impl Editor {
         let rows = self.form.fields().rows();
         rows.iter()
             .filter_map(|row| match row {
-                Row::Cells(_, cells) => Some(cells.iter().map(|cell| cell.id).collect()),
-                Row::Heading(_) | Row::Note(_) => None,
+                Row::Cells(_, cells) => {
+                    Some(cells.iter().filter(|cell| cell.can_focus()).map(|cell| cell.id).collect())
+                }
+                Row::Heading(..) | Row::Note(_) | Row::Gap => None,
             })
             .collect()
     }
@@ -310,7 +324,7 @@ impl Editor {
             Row::Cells(_, cells) => {
                 cells.iter().any(|cell| cell.id == id && matches!(cell.control, Control::Text { is_masked: true, .. }))
             }
-            Row::Heading(_) | Row::Note(_) => false,
+            Row::Heading(..) | Row::Note(_) | Row::Gap => false,
         })
     }
 }
@@ -348,6 +362,7 @@ impl<'a> Cell<'a> {
             Control::Text { .. } => Constraint::Fill(1),
             Control::Check { label, .. } => Constraint::Length(label.chars().count() as u16 + 4),
             Control::Button(label) => Constraint::Length(label.chars().count() as u16),
+            Control::Space => Constraint::Fill(1),
         };
         Cell { id, control, width }
     }
@@ -362,6 +377,10 @@ impl<'a> Cell<'a> {
 
     pub fn button(id: CellId, label: &'static str) -> Cell<'a> {
         Cell::new(id, Control::Button(label))
+    }
+
+    pub fn can_focus(&self) -> bool {
+        !matches!(self.control, Control::Space)
     }
 
     pub fn width(self, width: Constraint) -> Cell<'a> {
