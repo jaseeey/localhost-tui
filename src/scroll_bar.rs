@@ -6,6 +6,9 @@ use ratatui::widgets::Paragraph;
 
 use crate::app::Pane;
 
+/// A cell and a half wide, as cells are about twice as tall as wide and a horizontal bar is one cell tall.
+const VERTICAL_THUMB: &str = "▐█";
+
 /// What a scroll bar scrolls.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Scrolled {
@@ -37,7 +40,7 @@ pub struct ScrollBar {
 }
 
 impl ScrollBar {
-    /// A scroll bar one cell thick, or nothing if everything fits.
+    /// A scroll bar along `area`, or nothing if everything fits.
     pub fn new(scrolled: Scrolled, area: Rect, count: usize, first: usize) -> Option<ScrollBar> {
         let scroll_bar = ScrollBar { scrolled, area, first, count };
         (!area.is_empty() && count > scroll_bar.length()).then_some(scroll_bar)
@@ -47,10 +50,10 @@ impl ScrollBar {
         let (start, length) = self.thumb();
         let (thumb, lines) = if self.is_horizontal() {
             let area = Rect { x: self.area.x + start as u16, width: length as u16, ..self.area };
-            (area, vec![Line::raw("▄".repeat(length))])
+            (area, vec![Line::raw("█".repeat(length))])
         } else {
             let area = Rect { y: self.area.y + start as u16, height: length as u16, ..self.area };
-            (area, vec![Line::raw("█"); length])
+            (area, vec![Line::raw(VERTICAL_THUMB); length])
         };
         frame.render_widget(Paragraph::new(lines).style(style), thumb);
     }

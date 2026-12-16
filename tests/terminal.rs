@@ -331,7 +331,7 @@ fn long_log_lines_scroll_sideways_and_wrap() {
     screen.wait_for("start 000");
     assert!(!screen.text().contains("finish"));
 
-    let (column, row) = screen.position_of("▄");
+    let (column, row) = screen.position_of("█");
     screen.send(&format!("\x1b[<0;{column};{row}M"));
     screen.move_held_mouse(100, row);
     screen.release_mouse();

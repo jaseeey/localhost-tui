@@ -226,9 +226,9 @@ fn draw_logs(frame: &mut Frame, app: &mut App, area: Rect) {
     app.regions.logs = inner;
 }
 
-/// The part of the right border of `area` beside its `content`, where its scroll bar goes.
+/// The right border of `area` and the padding before it, beside its `content`, where its scroll bar goes.
 pub fn right_border(area: Rect, content: Rect) -> Rect {
-    Rect { x: area.right() - 1, width: 1, ..content }
+    Rect { x: area.right() - 2, width: 2, ..content }
 }
 
 /// Draws a scroll bar along `area`, if not everything fits, and records where it is.
@@ -425,12 +425,12 @@ mod tests {
         let mut app = app();
         app.log.append(&[OutputLine::new(OutputChannel::Stdout, format!("{}end", "x".repeat(100)))]);
         let unwrapped = screen(&mut app, 80, 24);
-        assert!(unwrapped.contains('▄') && !unwrapped.contains("end"), "{unwrapped}");
+        assert!(unwrapped.contains('█') && !unwrapped.contains("end"), "{unwrapped}");
 
         app.press(Button::ToggleWrapping);
 
         let wrapped = screen(&mut app, 80, 24);
-        assert!(!wrapped.contains('▄') && wrapped.contains("end"), "{wrapped}");
+        assert!(!wrapped.contains('█') && wrapped.contains("end"), "{wrapped}");
     }
 
     #[test]
