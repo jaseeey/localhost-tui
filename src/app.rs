@@ -35,6 +35,7 @@ pub enum Action {
     CopySelection,
     DeleteService(Id),
     DeleteProject(Id),
+    TurnKeepAlive(bool),
     /// What the open form asks for.
     Save,
     ScanFolder,
@@ -50,6 +51,19 @@ pub enum Question {
     StopAll(Id),
     DeleteService(Id),
     DeleteProject(Id),
+    TurnKeepAliveOff,
+}
+
+/// Whether the service that keeps Services running without a window is on.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum KeepAlive {
+    On,
+    /// It is on, but stopped and is about to try again.
+    Restarting,
+    Off,
+    /// There is no systemd to run it.
+    #[default]
+    Unavailable,
 }
 
 /// A control, pressed by a key or a mouse click.
@@ -65,6 +79,7 @@ pub enum Button {
     Delete,
     Environment,
     ToggleWrapping,
+    KeepAlive,
     Save,
     CloseEditor,
     Quit,
@@ -79,7 +94,7 @@ pub struct App {
     pub message: Option<String>,
     /// What went well last, shown until the next key or click.
     pub notice: Option<String>,
-    pub is_keep_alive_on: bool,
+    pub keep_alive: KeepAlive,
     pub confirming: Option<Question>,
     pub editor: Option<Editor>,
     pub log: LogView,
@@ -104,7 +119,7 @@ impl App {
             focus: Pane::Projects,
             message: None,
             notice: None,
-            is_keep_alive_on: false,
+            keep_alive: KeepAlive::default(),
             confirming: None,
             editor: None,
             log: LogView::default(),
@@ -135,6 +150,7 @@ impl App {
         self.confirming = self.confirming.filter(|question| match question {
             Question::StopAll(id) | Question::DeleteProject(id) => project_ids.contains(id),
             Question::DeleteService(id) => self.projects.iter().any(|project| project.service(*id).is_some()),
+            Question::TurnKeepAliveOff => true,
         });
         (self.selected_service_id != previous_service_id).then_some(Action::FollowLogs(self.selected_service_id))
     }
@@ -445,6 +461,7 @@ impl App {
                 self.log.toggle_wrapping();
                 None
             }
+            Button::KeepAlive => self.toggle_keep_alive(),
             Button::Save => self.editor.as_mut()?.save(),
             Button::CloseEditor => {
                 let action = self.editor.as_mut()?.cancel();
@@ -481,6 +498,19 @@ impl App {
         is_service.then_some(Action::DetectPythonEnvironment)
     }
 
+    /// Asks before turning the keep-alive off, since that can stop Services.
+    fn toggle_keep_alive(&mut self) -> Option<Action> {
+        self.message = None;
+        match self.keep_alive {
+            KeepAlive::Off => return Some(Action::TurnKeepAlive(true)),
+            KeepAlive::On | KeepAlive::Restarting => self.confirming = Some(Question::TurnKeepAliveOff),
+            KeepAlive::Unavailable => {
+                self.message = Some("The keep-alive needs systemd, which can't be reached here.".into());
+            }
+        }
+        None
+    }
+
     fn answer(&mut self, is_yes: bool) -> Option<Action> {
         if let Some(editor) = &mut self.editor {
             let action = editor.answer(is_yes);
@@ -492,6 +522,7 @@ impl App {
             Question::StopAll(id) => Action::StopAll(id),
             Question::DeleteService(id) => Action::DeleteService(id),
             Question::DeleteProject(id) => Action::DeleteProject(id),
+            Question::TurnKeepAliveOff => Action::TurnKeepAlive(false),
         })
     }
 
@@ -558,7 +589,7 @@ fn confirmation_button(key: KeyEvent, question: Question) -> Button {
     match key.code {
         KeyCode::Char('c') if is_ctrl(key) => Button::Quit,
         KeyCode::Char('y') => Button::Confirm,
-        KeyCode::Enter if matches!(question, Question::StopAll(_)) => Button::Confirm,
+        KeyCode::Enter if matches!(question, Question::StopAll(_) | Question::TurnKeepAliveOff) => Button::Confirm,
         _ => Button::Cancel,
     }
 }
@@ -580,6 +611,7 @@ fn key_button(key: KeyEvent) -> Option<Button> {
         KeyCode::Char('d') => Some(Button::Delete),
         KeyCode::Char('v') => Some(Button::Environment),
         KeyCode::Char('w') => Some(Button::ToggleWrapping),
+        KeyCode::Char('K') => Some(Button::KeepAlive),
         _ => None,
     }
 }
@@ -742,6 +774,28 @@ mod tests {
 
         app.handle_key(key(KeyCode::Char('X')));
         assert_eq!(app.handle_key(key(KeyCode::Enter)), Some(Action::StopAll(shop)));
+    }
+
+    #[test]
+    fn k_turns_the_keep_alive_on_at_once_and_off_after_asking() {
+        let mut app = App::new(fixtures::projects(), HashMap::new());
+        app.keep_alive = KeepAlive::Off;
+        assert_eq!(app.handle_key(key(KeyCode::Char('K'))), Some(Action::TurnKeepAlive(true)));
+
+        for keep_alive in [KeepAlive::On, KeepAlive::Restarting] {
+            app.keep_alive = keep_alive;
+            assert_eq!(app.handle_key(key(KeyCode::Char('K'))), None);
+            assert_eq!(app.confirming, Some(Question::TurnKeepAliveOff));
+            assert_eq!(app.handle_key(key(KeyCode::Char('y'))), Some(Action::TurnKeepAlive(false)));
+        }
+    }
+
+    #[test]
+    fn says_why_the_keep_alive_cannot_be_turned_on() {
+        let mut app = App::new(fixtures::projects(), HashMap::new());
+
+        assert_eq!(app.handle_key(key(KeyCode::Char('K'))), None);
+        assert!(app.message.unwrap().contains("systemd"));
     }
 
     #[test]

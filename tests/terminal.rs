@@ -19,6 +19,15 @@ const DOWN: &str = "\x1b[B";
 const PAGE_UP: &str = "\x1b[5~";
 const END: &str = "\x1b[F";
 const WHEEL_UP: u8 = 64;
+/// Stands in for systemd, so no test reaches the real one. It remembers one service's state and what it was told.
+const SYSTEMCTL: &str = r#"#!/bin/sh
+case "$2" in
+    is-active) cat "$HOME/unit-state" 2>/dev/null || echo inactive; exit ;;
+    enable) [ -e "$HOME/is-refusing" ] && echo "Access denied" >&2 && exit 1; echo active > "$HOME/unit-state" ;;
+    disable) echo inactive > "$HOME/unit-state" ;;
+esac
+echo "$@" >> "$HOME/systemctl.log"
+"#;
 
 struct Screen {
     child: Box<dyn Child + Send + Sync>,
@@ -34,6 +43,7 @@ struct Output {
 
 impl Screen {
     fn open(daemon: &Daemon) -> Screen {
+        install_command(daemon, "systemctl", SYSTEMCTL);
         let pty = native_pty_system().openpty(SIZE).unwrap();
         let mut command = CommandBuilder::new(env!("CARGO_BIN_EXE_localhost-tui"));
         command.env_clear();
@@ -233,6 +243,56 @@ fn stopping_a_project_can_be_cancelled_then_confirmed() {
     screen.wait_for_state("api", "stopped");
 }
 
+#[test]
+fn the_keep_alive_turns_on_from_the_keyboard_and_off_from_the_mouse() {
+    let daemon = shop();
+    let mut screen = Screen::open(&daemon);
+    screen.wait_for("K keep-alive off");
+
+    screen.send("K");
+    screen.wait_for("K keep-alive on");
+    let unit = std::fs::read_to_string(daemon.home().join(".config/systemd/user/localhost-tui.service")).unwrap();
+    let command = format!("ExecStart=\"{}\" keep-alive\n", env!("CARGO_BIN_EXE_localhost-tui"));
+    assert!(unit.contains(&command), "{unit}");
+
+    screen.click("K keep-alive");
+    screen.click("n No");
+    screen.wait_until("the question gone", |text| !text.contains("now and at login"));
+    screen.wait_for("K keep-alive on");
+    screen.click("K keep-alive");
+    screen.click("y Yes");
+    screen.wait_for("K keep-alive off");
+
+    let orders = std::fs::read_to_string(daemon.home().join("systemctl.log")).unwrap();
+    let unit = "localhost-tui.service";
+    assert_eq!(orders, format!("--user daemon-reload\n--user enable --now {unit}\n--user disable --now {unit}\n"));
+}
+
+#[test]
+fn says_why_the_keep_alive_could_not_be_turned_on() {
+    let daemon = shop();
+    std::fs::write(daemon.home().join("is-refusing"), "").unwrap();
+    let mut screen = Screen::open(&daemon);
+    screen.wait_for("K keep-alive off");
+
+    screen.send("K");
+
+    screen.wait_for("Couldn't turn the keep-alive on: Access denied");
+    screen.wait_for("K keep-alive off");
+}
+
+#[test]
+fn quitting_straight_away_still_turns_the_keep_alive_on() {
+    let daemon = shop();
+    let mut screen = Screen::open(&daemon);
+    screen.wait_for("K keep-alive off");
+
+    screen.send("Kq");
+
+    assert!(screen.wait_for_exit().success());
+    assert_eq!(std::fs::read_to_string(daemon.home().join("unit-state")).unwrap(), "active\n");
+}
+
 /// A Daemon whose one Service prints `line 0.` to `line 199.`
 fn counting_shop() -> Daemon {
     let daemon = Daemon::start();
@@ -368,13 +428,18 @@ fn holding_the_mouse_above_the_log_selects_lines_that_were_out_of_sight() {
 
 /// Puts a `wl-copy` on the program's PATH that writes to the returned file, not the real clipboard.
 fn fake_wl_copy(daemon: &Daemon) -> PathBuf {
-    let folder = daemon.home().join("bin");
     let copied = daemon.home().join("copied");
-    std::fs::create_dir_all(&folder).unwrap();
-    let command = folder.join("wl-copy");
-    std::fs::write(&command, format!("#!/bin/sh\ncat > '{}'\n", copied.display())).unwrap();
-    std::fs::set_permissions(&command, Permissions::from_mode(0o755)).unwrap();
+    install_command(daemon, "wl-copy", &format!("#!/bin/sh\ncat > '{}'\n", copied.display()));
     copied
+}
+
+/// Puts a script on the program's PATH, ahead of any real command called `name`.
+fn install_command(daemon: &Daemon, name: &str, script: &str) {
+    let folder = daemon.home().join("bin");
+    std::fs::create_dir_all(&folder).unwrap();
+    let command = folder.join(name);
+    std::fs::write(&command, script).unwrap();
+    std::fs::set_permissions(&command, Permissions::from_mode(0o755)).unwrap();
 }
 
 fn wait_for_file(path: &Path, text: &str) -> String {

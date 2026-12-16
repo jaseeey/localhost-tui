@@ -5,7 +5,7 @@ use ratatui::style::{Color, Style, Stylize};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, BorderType, Clear, Padding, Paragraph, Row, Table, TableState, Wrap};
 
-use crate::app::{App, Button, Pane, Question};
+use crate::app::{App, Button, KeepAlive, Pane, Question};
 use crate::editor::CellId;
 use crate::editor_view::draw_editor;
 use crate::scroll_bar::{ScrollBar, Scrolled};
@@ -20,6 +20,7 @@ const UNWRAP_BUTTONS: &[(&str, Button)] = &[("w unwrap", Button::ToggleWrapping)
 const EDIT_BUTTONS: &[(&str, Button)] =
     &[("a add", Button::Add), ("e edit", Button::Edit), ("d delete", Button::Delete)];
 const QUIT_BUTTONS: &[(&str, Button)] = &[("q quit", Button::Quit)];
+const SERVICES_TITLE: &str = " Services ";
 const BUTTON_GAP: u16 = 2;
 const GROUP_GAP: u16 = 4;
 const SMALLEST_LIST: u16 = 5;
@@ -167,6 +168,7 @@ fn draw_services(frame: &mut Frame, app: &mut App, area: Rect) {
         draw_list(frame, app, area, Pane::Services, table, selected, app.regions.service_offset, "No services");
     app.regions.services = inner;
     app.regions.service_offset = offset;
+    draw_keep_alive(frame, app, area);
 }
 
 /// Draws a list in its frame, scrolled so the selection shows. Returns its area inside the border and its first row.
@@ -181,11 +183,8 @@ fn draw_list(
     offset: usize,
     empty_text: &'static str,
 ) -> (Rect, usize) {
-    let title = if pane == Pane::Projects { " Projects " } else { " Services " };
-    let mut block = pane_block(app, pane, title.into());
-    if pane == Pane::Services && !app.is_keep_alive_on {
-        block = block.title(Line::from(" keep-alive off ").yellow().right_aligned());
-    }
+    let title = if pane == Pane::Projects { " Projects " } else { SERVICES_TITLE };
+    let block = pane_block(app, pane, title.into());
     let inner = block.inner(area);
     if selected.is_none() {
         frame.render_widget(Paragraph::new(empty_text.dim()).block(block), area);
@@ -202,6 +201,24 @@ fn draw_list(
     frame.render_stateful_widget(table, area, &mut state);
     draw_scroll_bar(frame, app, Scrolled::Pane(pane), right_border(area, inner), row_count, state.offset());
     (inner, state.offset())
+}
+
+/// Draws the keep-alive's state and key on the top border of the Services, if there is room beside their title.
+fn draw_keep_alive(frame: &mut Frame, app: &mut App, services: Rect) {
+    let (state, color) = match app.keep_alive {
+        KeepAlive::On => ("on", Color::Green),
+        KeepAlive::Restarting => ("restarting", Color::Yellow),
+        KeepAlive::Off => ("off", Color::Yellow),
+        KeepAlive::Unavailable => ("unavailable", Color::DarkGray),
+    };
+    let label = Line::from(vec![" K".cyan().bold(), " keep-alive ".into(), Span::styled(format!("{state} "), color)]);
+    let width = label.width() as u16;
+    if SERVICES_TITLE.len() as u16 + width + 2 > services.width {
+        return;
+    }
+    let area = Rect::new(services.right() - 1 - width, services.y, width, 1);
+    frame.render_widget(label, area);
+    app.regions.buttons.push((area, Button::KeepAlive));
 }
 
 fn draw_logs(frame: &mut Frame, app: &mut App, area: Rect) {
@@ -270,6 +287,10 @@ fn describe_question(app: &App, question: Question) -> String {
             let names = dependents.iter().map(|service| service.name.as_str()).collect::<Vec<_>>().join(", ");
             let warning = if names.is_empty() { names } else { format!(" These start after it: {names}.") };
             format!("Delete {service}? It is stopped, and its settings, secrets and logs are removed.{warning}")
+        }
+        Question::TurnKeepAliveOff => {
+            let consequence = "Your services stop unless the desktop app or an agent is open.";
+            format!("Turn the keep-alive off, now and at login? {consequence}")
         }
     }
 }
@@ -359,12 +380,20 @@ mod tests {
     }
 
     #[test]
-    fn warns_when_the_keep_alive_is_off() {
+    fn shows_whether_the_keep_alive_is_on() {
         let mut app = app();
-        assert!(screen(&mut app, 80, 24).contains("keep-alive off"));
-
-        app.is_keep_alive_on = true;
-        assert!(!screen(&mut app, 80, 24).contains("keep-alive off"));
+        for (keep_alive, label) in [
+            (KeepAlive::On, "K keep-alive on "),
+            (KeepAlive::Restarting, "K keep-alive restarting "),
+            (KeepAlive::Off, "K keep-alive off "),
+            (KeepAlive::Unavailable, "K keep-alive unavailable "),
+        ] {
+            app.keep_alive = keep_alive;
+            let wide = screen(&mut app, 80, 24);
+            assert!(wide.contains(label) && wide.contains(SERVICES_TITLE), "{wide}");
+            let narrow = screen(&mut app, 40, 24);
+            assert!(!narrow.contains("keep-alive") && narrow.contains(SERVICES_TITLE), "{narrow}");
+        }
     }
 
     #[test]
@@ -440,7 +469,7 @@ mod tests {
             screen(&mut app, 80, height);
 
             let border = app.regions.logs.bottom();
-            assert_eq!(app.regions.buttons[0].0.y, border + 1 + gap);
+            assert_eq!(app.regions.buttons.last().unwrap().0.y, border + 1 + gap);
         }
     }
 

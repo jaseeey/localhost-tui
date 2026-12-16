@@ -8,20 +8,17 @@ use ratatui::crossterm::event::{
     self, DisableBracketedPaste, DisableMouseCapture, EnableBracketedPaste, EnableMouseCapture, Event,
 };
 use ratatui::crossterm::execute;
-use tokio::process::Command;
 use tokio::signal::unix::{SignalKind, signal};
 use tokio::sync::mpsc::{self, UnboundedReceiver};
-use tokio::sync::watch;
 use tokio::time::MissedTickBehavior;
 
 use crate::app::Action;
 use crate::connection::daemon_command;
+use crate::keep_alive_unit::{KeepAliveUnit, Update};
 use crate::session::Session;
 use crate::ui;
 
-const KEEP_ALIVE_UNIT: &str = "localhost-tui.service";
 const AUTO_SCROLL_INTERVAL: Duration = Duration::from_millis(40);
-const KEEP_ALIVE_CHECK_INTERVAL: Duration = Duration::from_secs(10);
 
 /// Runs the interface on this terminal until the user quits or the program is told to end.
 pub async fn run(storage_root: &Path) -> Result<(), String> {
@@ -31,7 +28,11 @@ pub async fn run(storage_root: &Path) -> Result<(), String> {
     let mut session = Session::open(Arc::new(library), storage_root, daemon_command).await?;
     session.app.message = unreadable;
     let mut screen = Screen::open().map_err(|err| format!("Couldn't use this terminal: {err}"))?;
-    show(&mut session, &mut screen.terminal).await.map_err(|err| err.to_string())
+    let mut keep_alive = KeepAliveUnit::watch();
+    let shown = show(&mut session, &mut keep_alive, &mut screen.terminal).await;
+    drop(screen);
+    keep_alive.finish().await;
+    shown.map_err(|err| err.to_string())
 }
 
 /// This terminal, taken over for as long as the value lives.
@@ -54,25 +55,30 @@ impl Drop for Screen {
     }
 }
 
-async fn show(session: &mut Session, terminal: &mut DefaultTerminal) -> std::io::Result<()> {
+async fn show(
+    session: &mut Session,
+    keep_alive: &mut KeepAliveUnit,
+    terminal: &mut DefaultTerminal,
+) -> std::io::Result<()> {
     let mut input = read_input();
-    let mut keep_alive = watch_keep_alive().await;
     let mut auto_scroll = tokio::time::interval(AUTO_SCROLL_INTERVAL);
     auto_scroll.set_missed_tick_behavior(MissedTickBehavior::Delay);
     let mut terminate = signal(SignalKind::terminate())?;
     let mut hang_up = signal(SignalKind::hangup())?;
     loop {
-        session.app.is_keep_alive_on = *keep_alive.borrow_and_update();
         terminal.draw(|frame| ui::draw(frame, &mut session.app))?;
         tokio::select! {
             event = input.recv() => {
                 let Some(event) = event else { return Ok(()) };
-                if handle(session, event) {
+                if handle(session, keep_alive, event) {
                     return Ok(());
                 }
             }
             _ = session.next() => {}
-            Ok(()) = keep_alive.changed() => {}
+            Some(update) = keep_alive.next() => match update {
+                Update::Status(status) => session.app.keep_alive = status,
+                Update::Failed(problem) => session.app.message = Some(problem),
+            },
             _ = auto_scroll.tick(), if session.app.is_auto_scrolling() => session.app.auto_scroll(),
             _ = terminate.recv() => return Ok(()),
             _ = hang_up.recv() => return Ok(()),
@@ -93,26 +99,8 @@ fn read_input() -> UnboundedReceiver<Event> {
     receiver
 }
 
-/// Whether the keep-alive service is running, checked now and then.
-async fn watch_keep_alive() -> watch::Receiver<bool> {
-    let (sender, receiver) = watch::channel(is_keep_alive_active().await);
-    tokio::spawn(async move {
-        while !sender.is_closed() {
-            tokio::time::sleep(KEEP_ALIVE_CHECK_INTERVAL).await;
-            let is_active = is_keep_alive_active().await;
-            sender.send_if_modified(|current| std::mem::replace(current, is_active) != is_active);
-        }
-    });
-    receiver
-}
-
-async fn is_keep_alive_active() -> bool {
-    let check = Command::new("systemctl").args(["--user", "is-active", "--quiet", KEEP_ALIVE_UNIT]).output().await;
-    check.is_ok_and(|output| output.status.success())
-}
-
 /// Applies one terminal event and returns whether the user quit.
-fn handle(session: &mut Session, event: Event) -> bool {
+fn handle(session: &mut Session, keep_alive: &KeepAliveUnit, event: Event) -> bool {
     let action = match event {
         Event::Key(key) => session.app.handle_key(key),
         Event::Mouse(mouse) => session.app.handle_mouse(mouse),
@@ -122,8 +110,10 @@ fn handle(session: &mut Session, event: Event) -> bool {
         }
         _ => None,
     };
-    if let Some(action) = action {
-        session.perform(action);
+    match action {
+        Some(Action::TurnKeepAlive(is_on)) => keep_alive.turn(is_on),
+        Some(action) => session.perform(action),
+        None => {}
     }
     action == Some(Action::Quit)
 }

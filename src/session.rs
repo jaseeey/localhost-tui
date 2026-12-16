@@ -96,7 +96,7 @@ impl Session {
             Action::ScanFolder => self.scan_folder(),
             Action::DetectPythonEnvironment => self.detect_python_environment(),
             Action::ReadSecret(variable_id) => self.read_secret(variable_id),
-            Action::CloseEditor | Action::Quit => {}
+            Action::TurnKeepAlive(_) | Action::CloseEditor | Action::Quit => {}
             _ => {
                 let library = self.library.clone();
                 let targets = self.targets.clone();
