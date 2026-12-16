@@ -1,0 +1,55 @@
+name: Release
+
+# Pushing a tag such as v1.2.3 builds that version and attaches it to a draft release. Nobody else sees it until you
+# publish the draft.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      # Needs nothing from the system it runs on, so it works on any Linux distribution.
+      CARGO_BUILD_TARGET: x86_64-unknown-linux-musl
+      RUSTUP_TOOLCHAIN: stable
+      ARCHIVE: localhost-tui-x86_64-linux.tar.gz
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --target "$CARGO_BUILD_TARGET"
+      - name: Check that the tag matches the version in Cargo.toml
+        run: |
+          version=$(cargo metadata --locked --no-deps --format-version 1 | jq -r '.packages[0].version')
+          if [ "$GITHUB_REF_NAME" != "v$version" ]; then
+            echo "::error::The tag is $GITHUB_REF_NAME, but Cargo.toml says $version."
+            exit 1
+          fi
+      - run: cargo test --locked --release
+      - run: cargo build --locked --release
+      - run: tar -czf "$ARCHIVE" LICENSE README.md -C "target/$CARGO_BUILD_TARGET/release" localhost-tui
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ env.ARCHIVE }}
+          path: ${{ env.ARCHIVE }}
+          if-no-files-found: error
+
+  draft:
+    name: Draft the release
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          merge-multiple: true
+      - run: sha256sum localhost-tui-*.tar.gz | tee SHA256SUMS
+      - run: gh release create "$GITHUB_REF_NAME" --draft --verify-tag --generate-notes localhost-tui-*.tar.gz SHA256SUMS
+        env:
+          GH_REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
