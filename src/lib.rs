@@ -10,4 +10,5 @@ pub mod keep_alive;
 pub mod log_view;
 pub mod runtime;
 pub mod session;
+mod text_input;
 pub mod ui;
