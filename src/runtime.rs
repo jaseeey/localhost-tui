@@ -4,7 +4,9 @@ use std::time::Duration;
 
 use localhost_core::{ProjectLibrary, SystemSecretStore};
 use ratatui::DefaultTerminal;
-use ratatui::crossterm::event::{self, DisableMouseCapture, EnableMouseCapture, Event};
+use ratatui::crossterm::event::{
+    self, DisableBracketedPaste, DisableMouseCapture, EnableBracketedPaste, EnableMouseCapture, Event,
+};
 use ratatui::crossterm::execute;
 use tokio::process::Command;
 use tokio::signal::unix::{SignalKind, signal};
@@ -40,14 +42,14 @@ struct Screen {
 impl Screen {
     fn open() -> std::io::Result<Screen> {
         let screen = Screen { terminal: ratatui::try_init()? };
-        execute!(std::io::stdout(), EnableMouseCapture)?;
+        execute!(std::io::stdout(), EnableMouseCapture, EnableBracketedPaste)?;
         Ok(screen)
     }
 }
 
 impl Drop for Screen {
     fn drop(&mut self) {
-        let _ = execute!(std::io::stdout(), DisableMouseCapture);
+        let _ = execute!(std::io::stdout(), DisableBracketedPaste, DisableMouseCapture);
         ratatui::restore();
     }
 }
@@ -114,6 +116,10 @@ fn handle(session: &mut Session, event: Event) -> bool {
     let action = match event {
         Event::Key(key) => session.app.handle_key(key),
         Event::Mouse(mouse) => session.app.handle_mouse(mouse),
+        Event::Paste(text) => {
+            session.app.paste(&text);
+            None
+        }
         _ => None,
     };
     if let Some(action) = action {

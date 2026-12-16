@@ -4,11 +4,17 @@
 pub mod app;
 mod clipboard;
 pub mod connection;
+mod editor;
+mod editor_view;
+mod environment_form;
 #[cfg(test)]
 mod fixtures;
 pub mod keep_alive;
 pub mod log_view;
+mod project_form;
 pub mod runtime;
+mod service_form;
 pub mod session;
 mod text_input;
 pub mod ui;
+mod variables;

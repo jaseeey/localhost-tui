@@ -5,19 +5,26 @@ use ratatui::style::{Color, Modifier, Style, Stylize};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Cell, Clear, Paragraph, Row, Table, TableState, Wrap};
 
-use crate::app::{App, Button, Pane};
+use crate::app::{App, Button, Pane, Question};
+use crate::editor::CellId;
+use crate::editor_view::draw_editor;
 
 const MINIMUM_SIZE: Size = Size { width: 40, height: 10 };
-const BUTTONS: [(&str, Button); 6] = [
+const BUTTONS: [(&str, Button); 10] = [
     ("s start", Button::Start),
     ("x stop", Button::Stop),
     ("r restart", Button::Restart),
     ("S start all", Button::StartAll),
     ("X stop all", Button::StopAll),
+    ("a add", Button::Add),
+    ("e edit", Button::Edit),
+    ("d delete", Button::Delete),
+    ("v variables", Button::Environment),
     ("q quit", Button::Quit),
 ];
 const BUTTON_GAP: u16 = 2;
-const NOTICE_LINE_LIMIT: usize = 3;
+const QUESTION_WIDTH: u16 = 64;
+const NOTICE_LINE_LIMIT: u16 = 3;
 
 /// Where a frame drew what can be clicked. List and log areas exclude their borders.
 #[derive(Clone, Debug, Default)]
@@ -29,6 +36,8 @@ pub struct Regions {
     /// The first row shown of each list.
     pub project_offset: usize,
     pub service_offset: usize,
+    /// The cells shown of the open form.
+    pub cells: Vec<(Rect, CellId)>,
 }
 
 /// Draws the whole screen and records its clickable regions in the App.
@@ -40,10 +49,14 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
         frame.render_widget(Paragraph::new("Terminal too small").wrap(Wrap { trim: true }), area);
         return;
     }
+    if app.editor.is_some() {
+        draw_editor(frame, app, area);
+        return;
+    }
     let buttons = place_buttons(area.width);
     let footer_height = buttons.last().map_or(0, |(button, _, _)| button.bottom());
     let notice = notice(app);
-    let notice_height = notice.as_ref().map_or(0, |line| notice_height(line, area.width));
+    let notice_height = notice.as_ref().map_or(0, |line| text_height(line, area.width).min(NOTICE_LINE_LIMIT));
     let [lists, logs, notice_area, footer] = Layout::vertical([
         Constraint::Length((area.height / 3).max(4)),
         Constraint::Fill(1),
@@ -62,8 +75,9 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
         let button = Rect { y: footer.y + button.y, ..button };
         draw_button(frame, app, button, label, action);
     }
-    if app.confirming.is_some() {
-        draw_confirmation(frame, app, area);
+    if let Some(question) = app.confirming {
+        let question = describe_question(app, question);
+        draw_question(frame, app, area, &question);
     }
 }
 
@@ -93,11 +107,10 @@ fn notice(app: &App) -> Option<Line<'static>> {
     }
 }
 
-fn notice_height(line: &Line, width: u16) -> u16 {
-    let rows = line.width().div_ceil(width.into());
-    // Wrapping at words can need a row more than the text's width does.
-    let rows = if rows > 1 { rows + 1 } else { rows };
-    rows.min(NOTICE_LINE_LIMIT) as u16
+/// How many rows a text needs when wrapped at words, or one more.
+pub fn text_height(line: &Line, width: u16) -> u16 {
+    let rows = line.width().div_ceil(width.max(1).into());
+    (if rows > 1 { rows + 1 } else { rows }) as u16
 }
 
 fn draw_projects(frame: &mut Frame, app: &mut App, area: Rect) {
@@ -182,23 +195,44 @@ fn describe_state(state: ServiceState) -> (&'static str, Color) {
     }
 }
 
-fn draw_confirmation(frame: &mut Frame, app: &mut App, area: Rect) {
-    let name = app.selected_project().map(|project| project.name.clone()).unwrap_or_default();
-    let question = Line::from(format!("Stop every service in {name}?"));
-    let width = (question.width() as u16 + 4).min(area.width);
-    let popup = area.centered(Constraint::Length(width), Constraint::Length(5));
+fn describe_question(app: &App, question: Question) -> String {
+    let project = app.selected_project().map(|project| project.name.as_str()).unwrap_or_default();
+    match question {
+        Question::StopAll(_) => format!("Stop every service in {project}?"),
+        Question::DeleteProject(_) => format!(
+            "Delete {project} from localhost? Its services are stopped, and their settings, secrets and logs are \
+             removed. The folder stays as it is."
+        ),
+        Question::DeleteService(id) => {
+            let service = app.selected_service().map(|service| service.name.as_str()).unwrap_or_default();
+            let dependents = app.selected_project().map(|project| project.dependents(id)).unwrap_or_default();
+            let names = dependents.iter().map(|service| service.name.as_str()).collect::<Vec<_>>().join(", ");
+            let warning = if names.is_empty() { names } else { format!(" These start after it: {names}.") };
+            format!("Delete {service}? It is stopped, and its settings, secrets and logs are removed.{warning}")
+        }
+    }
+}
+
+/// Asks a yes or no question over the screen.
+pub fn draw_question(frame: &mut Frame, app: &mut App, area: Rect, question: &str) {
+    let question = Line::from(question.to_string());
+    let width = (question.width() as u16 + 4).min(QUESTION_WIDTH).min(area.width);
+    let height = text_height(&question, width.saturating_sub(4));
+    let popup = area.centered(Constraint::Length(width), Constraint::Length(height + 4));
     frame.render_widget(Clear, popup);
     frame.render_widget(Block::bordered().border_style(Color::Yellow), popup);
     let [question_area, _, answers] =
-        Layout::vertical([Constraint::Length(1); 3]).areas(popup.inner(Margin::new(2, 1)));
-    frame.render_widget(question, question_area);
+        Layout::vertical([Constraint::Fill(1), Constraint::Max(1), Constraint::Length(1)])
+            .areas(popup.inner(Margin::new(2, 1)));
+    frame.render_widget(Paragraph::new(question).wrap(Wrap { trim: true }), question_area);
     let [yes, no] = Layout::horizontal([Constraint::Length(5), Constraint::Length(4)]).spacing(3).areas(answers);
     draw_button(frame, app, yes, "y Yes", Button::Confirm);
     draw_button(frame, app, no, "n No", Button::Cancel);
 }
 
-fn draw_button(frame: &mut Frame, app: &mut App, area: Rect, label: &'static str, button: Button) {
-    let (key, rest) = label.split_at(1);
+/// Draws a button whose label starts with its key.
+pub fn draw_button(frame: &mut Frame, app: &mut App, area: Rect, label: &'static str, button: Button) {
+    let (key, rest) = label.split_at(label.find(' ').unwrap_or_default());
     let line = Line::from(vec![Span::styled(key, Style::new().cyan().bold()), Span::raw(rest)]);
     frame.render_widget(line, area);
     app.regions.buttons.push((area, button));

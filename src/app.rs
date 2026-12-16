@@ -6,6 +6,7 @@ use ratatui::crossterm::event::{
 };
 use ratatui::layout::Position;
 
+use crate::editor::{Editor, Form};
 use crate::log_view::LogView;
 use crate::ui::Regions;
 
@@ -31,7 +32,23 @@ pub enum Action {
     StopAll(Id),
     FollowLogs(Option<Id>),
     CopySelection,
+    DeleteService(Id),
+    DeleteProject(Id),
+    /// What the open form asks for.
+    Save,
+    ScanFolder,
+    DetectPythonEnvironment,
+    ReadSecret(Id),
+    CloseEditor,
     Quit,
+}
+
+/// Something to confirm before it is done.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Question {
+    StopAll(Id),
+    DeleteService(Id),
+    DeleteProject(Id),
 }
 
 /// A control, pressed by a key or a mouse click.
@@ -42,12 +59,18 @@ pub enum Button {
     Restart,
     StartAll,
     StopAll,
+    Add,
+    Edit,
+    Delete,
+    Environment,
+    Save,
+    CloseEditor,
     Quit,
     Confirm,
     Cancel,
 }
 
-/// The interface state: the Projects, the selection, the focused pane and any Project awaiting confirmation.
+/// The interface state: the Projects, the selection, the focused pane, and any question or form on top.
 pub struct App {
     pub focus: Pane,
     /// What went wrong last.
@@ -55,7 +78,8 @@ pub struct App {
     /// What went well last, shown until the next key or click.
     pub notice: Option<String>,
     pub is_keep_alive_on: bool,
-    pub confirming: Option<Id>,
+    pub confirming: Option<Question>,
+    pub editor: Option<Editor>,
     pub log: LogView,
     /// Where the last frame drew what can be clicked.
     pub regions: Regions,
@@ -78,6 +102,7 @@ impl App {
             notice: None,
             is_keep_alive_on: false,
             confirming: None,
+            editor: None,
             log: LogView::default(),
             regions: Regions::default(),
             dragging: None,
@@ -102,7 +127,10 @@ impl App {
         } else {
             first_service_id(self.selected_project())
         };
-        self.confirming = self.confirming.filter(|id| project_ids.contains(id));
+        self.confirming = self.confirming.filter(|question| match question {
+            Question::StopAll(id) | Question::DeleteProject(id) => project_ids.contains(id),
+            Question::DeleteService(id) => self.projects.iter().any(|project| project.service(*id).is_some()),
+        });
         (self.selected_service_id != previous_service_id).then_some(Action::FollowLogs(self.selected_service_id))
     }
 
@@ -112,12 +140,32 @@ impl App {
             return None;
         }
         self.notice = None;
-        if self.confirming.is_some() {
-            return self.press(confirmation_button(key));
+        if let Some(editor) = &mut self.editor {
+            let action = editor.handle_key(key);
+            return self.finish_editing(action);
+        }
+        if let Some(question) = self.confirming {
+            return self.press(confirmation_button(key, question));
         }
         match key_button(key) {
             Some(button) => self.press(button),
             None => self.navigate(key),
+        }
+    }
+
+    /// Closes the form if that is what it asks for.
+    fn finish_editing(&mut self, action: Option<Action>) -> Option<Action> {
+        if action == Some(Action::CloseEditor) {
+            self.editor = None;
+            return None;
+        }
+        action
+    }
+
+    /// Types pasted text in the open form. Elsewhere it would run as keys, so it is ignored.
+    pub fn paste(&mut self, text: &str) {
+        if let Some(editor) = &mut self.editor {
+            editor.paste(text);
         }
     }
 
@@ -167,11 +215,15 @@ impl App {
         self.notice = None;
         self.dragging = None;
         let button = self.regions.buttons.iter().find(|(area, _)| area.contains(position)).map(|(_, button)| *button);
-        if self.confirming.is_some() {
+        if self.confirming.is_some() || self.editor.as_ref().is_some_and(|editor| editor.is_discarding) {
             return self.press(button.filter(|button| matches!(button, Button::Confirm | Button::Cancel))?);
         }
         if let Some(button) = button {
             return self.press(button);
+        }
+        if let Some(editor) = &mut self.editor {
+            let (area, id) = *self.regions.cells.iter().find(|(area, _)| area.contains(position))?;
+            return editor.click(id, area, position);
         }
         let pane = self.pane_at(position)?;
         self.focus = pane;
@@ -234,6 +286,10 @@ impl App {
 
     fn turn_wheel(&mut self, position: Position, direction: isize) -> Option<Action> {
         if self.confirming.is_some() {
+            return None;
+        }
+        if let Some(editor) = &mut self.editor {
+            editor.scroll = editor.scroll.saturating_add_signed(direction * WHEEL_LINES as isize);
             return None;
         }
         match self.pane_at(position)? {
@@ -309,19 +365,67 @@ impl App {
             Button::Restart => self.act(self.selected_service_id, Action::Restart),
             Button::StartAll => self.act(self.selected_project_id, Action::StartAll),
             Button::StopAll => {
-                self.confirming = self.selected_project_id;
+                self.confirming = self.selected_project_id.map(Question::StopAll);
                 None
+            }
+            Button::Add => self.open(self.new_editor()),
+            Button::Edit => self.open(self.selection_editor()?),
+            Button::Delete => {
+                self.confirming = match self.focus {
+                    Pane::Projects => self.selected_project_id.map(Question::DeleteProject),
+                    Pane::Services | Pane::Logs => self.selected_service_id.map(Question::DeleteService),
+                };
+                None
+            }
+            Button::Environment => self.open(Editor::environment(self.selected_project()?)),
+            Button::Save => self.editor.as_mut()?.save(),
+            Button::CloseEditor => {
+                let action = self.editor.as_mut()?.cancel();
+                self.finish_editing(action)
             }
             Button::Quit => Some(Action::Quit),
-            Button::Confirm => {
-                self.message = None;
-                self.confirming.take().map(Action::StopAll)
-            }
-            Button::Cancel => {
-                self.confirming = None;
-                None
-            }
+            Button::Confirm => self.answer(true),
+            Button::Cancel => self.answer(false),
         }
+    }
+
+    /// A form to add what the focused list holds, or the first Project.
+    fn new_editor(&self) -> Editor {
+        match self.selected_project() {
+            Some(project) if self.focus != Pane::Projects => Editor::new_service(project),
+            _ => Editor::new_project(&self.projects),
+        }
+    }
+
+    /// A form for what is selected in the focused list.
+    fn selection_editor(&self) -> Option<Editor> {
+        let project = self.selected_project()?;
+        match self.focus {
+            Pane::Projects => Some(Editor::edit_project(&self.projects, project)),
+            Pane::Services | Pane::Logs => Some(Editor::edit_service(project, self.selected_service()?)),
+        }
+    }
+
+    fn open(&mut self, editor: Editor) -> Option<Action> {
+        self.message = None;
+        self.dragging = None;
+        let is_service = matches!(editor.form, Form::Service(_));
+        self.editor = Some(editor);
+        is_service.then_some(Action::DetectPythonEnvironment)
+    }
+
+    fn answer(&mut self, is_yes: bool) -> Option<Action> {
+        if let Some(editor) = &mut self.editor {
+            let action = editor.answer(is_yes);
+            return self.finish_editing(action);
+        }
+        let question = self.confirming.take().filter(|_| is_yes)?;
+        self.message = None;
+        Some(match question {
+            Question::StopAll(id) => Action::StopAll(id),
+            Question::DeleteService(id) => Action::DeleteService(id),
+            Question::DeleteProject(id) => Action::DeleteProject(id),
+        })
     }
 
     fn act(&mut self, target_id: Option<Id>, action: fn(Id) -> Action) -> Option<Action> {
@@ -348,6 +452,16 @@ impl App {
         self.statuses.insert(status.service_id, status);
     }
 
+    /// Selects a Project, and a Service of it if there is one to select.
+    pub fn select(&mut self, project_id: Id, service_id: Option<Id>) -> Option<Action> {
+        let project = self.projects.iter().find(|project| project.id == project_id)?;
+        let is_selected = self.selected_project_id == Some(project_id);
+        let service_id =
+            service_id.or(if is_selected { self.selected_service_id } else { first_service_id(Some(project)) });
+        self.selected_project_id = Some(project_id);
+        self.change_service(service_id)
+    }
+
     pub fn projects(&self) -> &[Project] {
         &self.projects
     }
@@ -372,10 +486,12 @@ impl App {
     }
 }
 
-fn confirmation_button(key: KeyEvent) -> Button {
+/// Deleting can't be undone, so only `y` confirms it.
+fn confirmation_button(key: KeyEvent, question: Question) -> Button {
     match key.code {
         KeyCode::Char('c') if is_ctrl(key) => Button::Quit,
-        KeyCode::Char('y') | KeyCode::Enter => Button::Confirm,
+        KeyCode::Char('y') => Button::Confirm,
+        KeyCode::Enter if matches!(question, Question::StopAll(_)) => Button::Confirm,
         _ => Button::Cancel,
     }
 }
@@ -392,6 +508,10 @@ fn key_button(key: KeyEvent) -> Option<Button> {
         KeyCode::Char('r') => Some(Button::Restart),
         KeyCode::Char('S') => Some(Button::StartAll),
         KeyCode::Char('X') => Some(Button::StopAll),
+        KeyCode::Char('a') => Some(Button::Add),
+        KeyCode::Char('e') => Some(Button::Edit),
+        KeyCode::Char('d') => Some(Button::Delete),
+        KeyCode::Char('v') => Some(Button::Environment),
         _ => None,
     }
 }
@@ -548,7 +668,7 @@ mod tests {
         let mut app = App::new(projects, HashMap::new());
 
         assert_eq!(app.handle_key(key(KeyCode::Char('X'))), None);
-        assert_eq!(app.confirming, Some(shop));
+        assert_eq!(app.confirming, Some(Question::StopAll(shop)));
         assert_eq!(app.handle_key(key(KeyCode::Char('y'))), Some(Action::StopAll(shop)));
         assert_eq!(app.confirming, None);
 
@@ -812,7 +932,7 @@ mod tests {
         assert_eq!(click_on(&mut app, "blog"), None);
         assert_eq!(click_on(&mut app, "q quit"), None);
         assert_eq!(app.selected_project().unwrap().id, shop);
-        assert_eq!(app.confirming, Some(shop));
+        assert_eq!(app.confirming, Some(Question::StopAll(shop)));
     }
 
     #[test]
@@ -938,5 +1058,52 @@ mod tests {
 
         assert_eq!(app.log.selected_text(), None);
         assert!(!app.is_auto_scrolling());
+    }
+
+    #[test]
+    fn deleting_asks_and_only_y_confirms() {
+        let projects = fixtures::projects();
+        let (shop, web) = (projects[0].id, projects[0].services[0].id);
+        for (pane, action) in
+            [(Pane::Projects, Action::DeleteProject(shop)), (Pane::Services, Action::DeleteService(web))]
+        {
+            let mut app = App::new(projects.clone(), HashMap::new());
+            app.focus = pane;
+
+            assert_eq!(app.handle_key(key(KeyCode::Char('d'))), None);
+            assert_eq!(app.handle_key(key(KeyCode::Enter)), None);
+            assert_eq!(app.confirming, None);
+
+            assert_eq!(click_on(&mut app, "d delete"), None);
+            assert_eq!(app.handle_key(key(KeyCode::Char('y'))), Some(action));
+        }
+    }
+
+    #[test]
+    fn a_question_about_something_deleted_elsewhere_goes_away() {
+        let projects = fixtures::projects();
+        let mut changed = projects.clone();
+        changed[0].services.remove(0);
+        let mut app = App::new(projects, HashMap::new());
+        app.focus = Pane::Services;
+        app.handle_key(key(KeyCode::Char('d')));
+
+        app.set_projects(changed);
+
+        assert_eq!(app.confirming, None);
+    }
+
+    #[test]
+    fn editing_is_harmless_without_projects() {
+        for pane in [Pane::Projects, Pane::Services, Pane::Logs] {
+            let mut app = App::new(vec![], HashMap::new());
+            app.focus = pane;
+            for code in ['e', 'd', 'v'] {
+                assert_eq!(app.handle_key(key(KeyCode::Char(code))), None);
+                assert!(app.editor.is_none());
+            }
+            app.handle_key(key(KeyCode::Char('a')));
+            assert!(draw(&mut app).backend().to_string().contains("New project"));
+        }
     }
 }

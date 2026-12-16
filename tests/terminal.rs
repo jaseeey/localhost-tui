@@ -143,7 +143,12 @@ impl Screen {
 
     /// Checks that the program, once ended, gave the terminal back as it was.
     fn assert_restored(&self) {
-        for (what, sequence) in [("mouse capture", "\x1b[?1000l"), ("the alternate screen", "\x1b[?1049l")] {
+        let sequences = [
+            ("mouse capture", "\x1b[?1000l"),
+            ("marking pastes", "\x1b[?2004l"),
+            ("the alternate screen", "\x1b[?1049l"),
+        ];
+        for (what, sequence) in sequences {
             let deadline = Instant::now() + PATIENCE;
             while !String::from_utf8_lossy(&self.output.lock().unwrap().raw).contains(sequence) {
                 assert!(Instant::now() < deadline, "{what} was left on");
@@ -340,4 +345,52 @@ fn wait_for_file(path: &Path, text: &str) -> String {
         assert!(Instant::now() < deadline, "never copied: {text}\n{contents}");
         std::thread::sleep(Duration::from_millis(20));
     }
+}
+
+const CTRL_S: &str = "\x13";
+
+#[test]
+fn a_service_is_added_with_a_dependency_by_keyboard_paste_and_mouse() {
+    let daemon = shop();
+    let mut screen = Screen::open(&daemon);
+
+    screen.send(TAB);
+    screen.send("a");
+    screen.wait_for("New service in shop");
+    screen.send("worker");
+    screen.click("npm run dev");
+    screen.send("\x1b[200~echo hello from worker; sleep 1000\n\x1b[201~");
+    screen.wait_for("echo hello from worker");
+    screen.click("[ ] api");
+    screen.wait_for("[x] api");
+    screen.send(CTRL_S);
+    screen.wait_for("Saved worker");
+    screen.wait_for("Logs: worker");
+
+    screen.send("s");
+    screen.wait_for("hello from worker");
+    screen.wait_for_state("api", "running");
+    screen.wait_for_state("web", "stopped");
+}
+
+#[test]
+fn a_service_is_edited_then_deleted_by_mouse() {
+    let daemon = shop();
+    let mut screen = Screen::open(&daemon);
+    screen.click("api");
+    screen.wait_for("Logs: api");
+
+    screen.click("e edit");
+    screen.wait_for("Edit api in shop");
+    screen.send("-two");
+    screen.click("Esc cancel");
+    screen.click("n No");
+    screen.click("Ctrl+S save");
+    screen.wait_for_state("api-two", "stopped");
+
+    screen.click("d delete");
+    screen.wait_for("Delete api-two?");
+    screen.click("y Yes");
+    screen.wait_until("the service gone", |text| !text.contains("api-two"));
+    screen.wait_for("Logs: web");
 }
