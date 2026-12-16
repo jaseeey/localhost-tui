@@ -131,8 +131,12 @@ impl LogView {
         shown.enumerate().map(|(row, line)| highlight(line, self.dropped + top + row, selection)).collect()
     }
 
+    pub fn line_count(&self) -> usize {
+        self.lines.len()
+    }
+
     /// The index of the first line shown.
-    fn top(&self) -> usize {
+    pub fn top(&self) -> usize {
         self.lines.len().saturating_sub(self.from_bottom).saturating_sub(self.height)
     }
 }

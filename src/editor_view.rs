@@ -6,7 +6,7 @@ use ratatui::widgets::{Block, BorderType, Padding, Paragraph, Wrap};
 
 use crate::app::{App, Button};
 use crate::editor::{Cell, CellId, Control, Editor, Row};
-use crate::ui::{draw_button, draw_question, text_height};
+use crate::ui::{draw_button, draw_question, draw_scroll_bar, text_height};
 
 const LABEL_WIDTH: u16 = 13;
 /// Shorter terminals need every row for the fields.
@@ -47,7 +47,7 @@ pub fn draw_editor(frame: &mut Frame, app: &mut App, area: Rect) {
     let problem_height = problem.as_ref().map_or(0, |line| text_height(line, inner.width).min(PROBLEM_LINE_LIMIT));
     let [fields, problem_area, footer] =
         Layout::vertical([Constraint::Fill(1), Constraint::Length(problem_height), Constraint::Length(1)]).areas(inner);
-    app.regions.cells = draw_fields(frame, &mut editor, fields);
+    app.regions.cells = draw_fields(frame, &mut editor, form_area, fields);
     if let Some(problem) = problem {
         frame.render_widget(Paragraph::new(problem).wrap(Wrap { trim: true }), problem_area);
     }
@@ -65,8 +65,8 @@ pub fn draw_editor(frame: &mut Frame, app: &mut App, area: Rect) {
     app.editor = Some(editor);
 }
 
-/// Draws the rows that fit, scrolled so the focused cell shows if it moved. Returns where each cell is.
-fn draw_fields(frame: &mut Frame, editor: &mut Editor, area: Rect) -> Vec<(Rect, CellId)> {
+/// Draws the rows that fit `area`, scrolled so the focused cell shows if it moved. Returns where each cell is.
+fn draw_fields(frame: &mut Frame, editor: &mut Editor, form_area: Rect, area: Rect) -> Vec<(Rect, CellId)> {
     let rows = place(editor.form.fields().rows(), area.width);
     let line_count = rows.last().map_or(0, |row| row.line + usize::from(row.height));
     let height = usize::from(area.height);
@@ -78,6 +78,7 @@ fn draw_fields(frame: &mut Frame, editor: &mut Editor, area: Rect) -> Vec<(Rect,
         let is_first = rows.iter().filter(|row| row.line < line).all(|row| !matches!(row.content, Content::Cells(..)));
         scroll = if is_first { 0 } else { scroll.clamp((line + 1).saturating_sub(height), line) };
     }
+    draw_scroll_bar(frame, form_area, area, line_count, scroll, true);
     let has_cursor = !editor.is_saving && !editor.is_discarding;
     let mut cells = Vec::new();
     for row in rows {

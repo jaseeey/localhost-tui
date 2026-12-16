@@ -3,7 +3,10 @@ use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Margin, Rect, Size};
 use ratatui::style::{Color, Style, Stylize};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, BorderType, Clear, Padding, Paragraph, Row, Table, TableState, Wrap};
+use ratatui::widgets::{
+    Block, BorderType, Clear, Padding, Paragraph, Row, Scrollbar, ScrollbarOrientation, ScrollbarState, Table,
+    TableState, Wrap,
+};
 
 use crate::app::{App, Button, Pane, Question};
 use crate::editor::CellId;
@@ -180,9 +183,15 @@ fn draw_list(
         return (inner, 0);
     }
     let highlight = if app.focus == pane { Style::new().fg(Color::Black).bg(Color::Cyan) } else { Style::new().bold() };
+    let row_count = if pane == Pane::Projects {
+        app.projects().len()
+    } else {
+        app.selected_project().map_or(0, |project| project.services.len())
+    };
     let table = table.block(block).row_highlight_style(highlight).highlight_symbol("› ");
     let mut state = TableState::new().with_offset(offset).with_selected(selected);
     frame.render_stateful_widget(table, area, &mut state);
+    draw_scroll_bar(frame, area, inner, row_count, state.offset(), app.focus == pane);
     (inner, state.offset())
 }
 
@@ -198,7 +207,26 @@ fn draw_logs(frame: &mut Frame, app: &mut App, area: Rect) {
     let inner = block.inner(area);
     let lines = app.log.visible(inner.height.into());
     frame.render_widget(Paragraph::new(lines).scroll((0, app.log.column())).block(block), area);
+    draw_scroll_bar(frame, area, inner, app.log.line_count(), app.log.top(), app.focus == Pane::Logs);
     app.regions.logs = inner;
+}
+
+/// Draws a scroll bar on the right border of `area`, beside its scrolled `content`, if not every line fits.
+pub fn draw_scroll_bar(frame: &mut Frame, area: Rect, content: Rect, line_count: usize, top: usize, has_focus: bool) {
+    let height = usize::from(content.height);
+    if height == 0 || line_count <= height {
+        return;
+    }
+    let border = Rect { x: area.right() - 1, width: 1, ..content };
+    let color = if has_focus { Color::Cyan } else { Color::Gray };
+    let scroll_bar = Scrollbar::new(ScrollbarOrientation::VerticalRight)
+        .begin_symbol(None)
+        .end_symbol(None)
+        .track_symbol(None)
+        .thumb_style(color);
+    // The widget counts scroll positions, not lines.
+    let mut state = ScrollbarState::new(line_count - height + 1).position(top).viewport_content_length(height);
+    frame.render_stateful_widget(scroll_bar, border, &mut state);
 }
 
 fn pane_block(app: &App, pane: Pane, title: String) -> Block<'static> {
@@ -356,6 +384,48 @@ mod tests {
         app.select_project(49);
 
         assert!(screen(&mut app, 80, 24).contains("› project-49"));
+    }
+
+    /// The rows of the log's right border that its scroll bar covers, counted from the top of the log.
+    fn log_scroll_bar(app: &mut App) -> Vec<u16> {
+        let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
+        terminal.draw(|frame| draw(frame, app)).unwrap();
+        let logs = app.regions.logs;
+        (0..logs.height).filter(|row| terminal.backend().buffer()[(79, logs.y + row)].symbol() == "█").collect()
+    }
+
+    #[test]
+    fn the_log_scroll_bar_shrinks_as_the_log_grows_and_moves_as_it_scrolls() {
+        let mut app = app();
+        let line = OutputLine::new(OutputChannel::Stdout, "line");
+        app.log.append(std::slice::from_ref(&line));
+        assert!(log_scroll_bar(&mut app).is_empty());
+        let height = app.regions.logs.height;
+
+        app.log.append(&vec![line.clone(); usize::from(height) * 2 - 1]);
+        assert_eq!(log_scroll_bar(&mut app), (height - height.div_ceil(2)..height).collect::<Vec<_>>());
+        app.log.append(&vec![line; crate::log_view::LINE_LIMIT]);
+        assert_eq!(log_scroll_bar(&mut app), [height - 1]);
+        app.log.scroll_up(usize::MAX);
+        assert_eq!(log_scroll_bar(&mut app), [0]);
+    }
+
+    #[test]
+    fn only_lists_that_scroll_have_a_scroll_bar() {
+        assert!(!screen(&mut app(), 80, 24).contains('█'));
+
+        let projects = (0..50).map(|index| fixtures::project(&format!("project-{index}"), vec![])).collect();
+        assert!(screen(&mut App::new(projects, HashMap::new()), 80, 24).contains('█'));
+    }
+
+    #[test]
+    fn a_form_too_tall_for_the_terminal_has_a_scroll_bar() {
+        let mut app = app();
+        app.focus = Pane::Services;
+        app.press(Button::Edit);
+
+        assert!(!screen(&mut app, 80, 40).contains('█'));
+        assert!(screen(&mut app, 80, 12).contains('█'));
     }
 
     #[test]
