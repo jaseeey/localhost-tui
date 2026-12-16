@@ -213,4 +213,5 @@ tag such as `v0.1.0`. GitHub tests and builds it, makes the packages, and drafts
 
 ## Licence
 
-[MIT](LICENSE). localhost is also MIT licensed, copyright Marcel Losso.
+[MIT](LICENSE). localhost is also MIT licensed, copyright Marcel Losso. Each download includes `THIRD-PARTY-NOTICES`,
+with the licences of the libraries built into the program.

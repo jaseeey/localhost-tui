@@ -22,10 +22,20 @@ contents:
   - src: LICENSE
     dst: /usr/share/doc/localhost-tui/copyright
     packager: deb
+  - src: THIRD-PARTY-NOTICES
+    dst: /usr/share/doc/localhost-tui/THIRD-PARTY-NOTICES
+    packager: deb
   - src: LICENSE
     dst: /usr/share/licenses/localhost-tui/LICENSE
     type: license
     packager: rpm
+  - src: THIRD-PARTY-NOTICES
+    dst: /usr/share/licenses/localhost-tui/THIRD-PARTY-NOTICES
+    type: license
+    packager: rpm
   - src: LICENSE
     dst: /usr/share/licenses/localhost-tui/LICENSE
+    packager: archlinux
+  - src: THIRD-PARTY-NOTICES
+    dst: /usr/share/licenses/localhost-tui/THIRD-PARTY-NOTICES
     packager: archlinux

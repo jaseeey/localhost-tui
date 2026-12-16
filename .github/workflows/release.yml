@@ -35,7 +35,8 @@ jobs:
       - name: Package it
         run: |
           mkdir release
-          tar -czf release/localhost-tui-x86_64-linux.tar.gz LICENSE README.md \
+          packaging/notices.py > THIRD-PARTY-NOTICES
+          tar -czf release/localhost-tui-x86_64-linux.tar.gz LICENSE README.md THIRD-PARTY-NOTICES \
             -C "target/$CARGO_BUILD_TARGET/release" localhost-tui
           for package in deb:deb rpm:rpm archlinux:pkg.tar.zst; do
             docker run --rm -v "$PWD:/work" -w /work -e VERSION="${GITHUB_REF_NAME#v}" "$NFPM" package \

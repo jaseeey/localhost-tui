@@ -33,3 +33,6 @@ jobs:
           cargo fmt --check
           cargo clippy --locked --all-targets -- -D warnings
       - run: cargo test --locked
+      # Fails for a new library without a licence file, before a release does.
+      - if: matrix.rust == 'stable'
+        run: packaging/notices.py > /dev/null
