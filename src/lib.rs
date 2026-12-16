@@ -7,4 +7,6 @@ pub mod connection;
 mod fixtures;
 pub mod keep_alive;
 pub mod log_view;
+pub mod runtime;
+pub mod session;
 pub mod ui;
