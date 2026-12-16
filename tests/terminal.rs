@@ -306,6 +306,22 @@ fn dragging_over_the_log_copies_just_that_text() {
 }
 
 #[test]
+fn the_log_scroll_bar_is_dragged_by_mouse() {
+    let daemon = counting_shop();
+    let mut screen = Screen::open(&daemon);
+    screen.send("s");
+    screen.wait_for("line 199.");
+
+    let (column, row) = screen.position_of("█");
+    screen.send(&format!("\x1b[<0;{column};{row}M"));
+    screen.move_held_mouse(column, 1);
+    screen.release_mouse();
+
+    screen.wait_for("line 1.");
+    screen.wait_for("paused");
+}
+
+#[test]
 fn holding_the_mouse_above_the_log_selects_lines_that_were_out_of_sight() {
     let daemon = counting_shop();
     let copied = fake_wl_copy(&daemon);

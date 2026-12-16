@@ -55,6 +55,11 @@ impl LogView {
         self.from_bottom = self.from_bottom.saturating_sub(lines);
     }
 
+    /// Makes the line at `top` the first one shown.
+    pub fn scroll_to(&mut self, top: usize) {
+        self.from_bottom = self.lines.len().saturating_sub(self.height).saturating_sub(top);
+    }
+
     pub fn scroll_sideways(&mut self, columns: i32) {
         self.column = (i32::from(self.column) + columns).clamp(0, i32::from(u16::MAX)) as u16;
     }

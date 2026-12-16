@@ -13,6 +13,7 @@ pub mod keep_alive;
 pub mod log_view;
 mod project_form;
 pub mod runtime;
+mod scroll_bar;
 mod service_form;
 pub mod session;
 mod text_input;

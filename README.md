@@ -76,7 +76,8 @@ version may refuse to work with it.
 
 The buttons along the bottom are the ones for the pane with focus. Every key works from any pane.
 
-You can also click a project, a service or any button, and use the wheel over a list or the logs.
+You can also click a project, a service or any button, use the wheel over a list or the logs, and drag or click a scroll
+bar.
 
 To copy part of a log, drag over it and let go. To select more than fits on screen, hold the mouse above or below the
 logs, or turn the wheel while dragging. The log stays still while text is selected, and new lines wait below until you

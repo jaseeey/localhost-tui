@@ -8,6 +8,7 @@ use ratatui::layout::Position;
 
 use crate::editor::{Editor, Form};
 use crate::log_view::LogView;
+use crate::scroll_bar::{ScrollBar, Scrolled};
 use crate::ui::Regions;
 
 const PAGE_LINES: usize = 10;
@@ -85,6 +86,8 @@ pub struct App {
     pub regions: Regions,
     /// Where the mouse is while its button, pressed on the log, is held.
     dragging: Option<Position>,
+    /// The scroll bar being dragged as it was when pressed, and the row it was pressed at.
+    scrolling: Option<(ScrollBar, u16)>,
     projects: Vec<Project>,
     statuses: HashMap<Id, ServiceStatus>,
     selected_project_id: Option<Id>,
@@ -106,6 +109,7 @@ impl App {
             log: LogView::default(),
             regions: Regions::default(),
             dragging: None,
+            scrolling: None,
             projects,
             statuses,
             selected_project_id,
@@ -196,12 +200,14 @@ impl App {
         let position = Position::new(event.column, event.row);
         match event.kind {
             MouseEventKind::Down(MouseButton::Left) => self.click(position),
+            MouseEventKind::Drag(MouseButton::Left) if self.scrolling.is_some() => self.drag_scroll_bar(position.y),
             MouseEventKind::Drag(MouseButton::Left) => {
                 *self.dragging.as_mut()? = position;
                 self.extend_selection();
                 None
             }
             MouseEventKind::Up(MouseButton::Left) => {
+                self.scrolling = None;
                 self.dragging.take()?;
                 self.log.selected_text().map(|_| Action::CopySelection)
             }
@@ -214,12 +220,16 @@ impl App {
     fn click(&mut self, position: Position) -> Option<Action> {
         self.notice = None;
         self.dragging = None;
+        self.scrolling = None;
         let button = self.regions.buttons.iter().find(|(area, _)| area.contains(position)).map(|(_, button)| *button);
         if self.confirming.is_some() || self.editor.as_ref().is_some_and(|editor| editor.is_discarding) {
             return self.press(button.filter(|button| matches!(button, Button::Confirm | Button::Cancel))?);
         }
         if let Some(button) = button {
             return self.press(button);
+        }
+        if let Some(scroll_bar) = self.regions.scroll_bars.iter().find(|bar| bar.area.contains(position)) {
+            return self.press_scroll_bar(*scroll_bar, position.y);
         }
         if let Some(editor) = &mut self.editor {
             let (area, id) = *self.regions.cells.iter().find(|(area, _)| area.contains(position))?;
@@ -243,6 +253,38 @@ impl App {
                 None
             }
         }
+    }
+
+    fn press_scroll_bar(&mut self, mut scroll_bar: ScrollBar, row: u16) -> Option<Action> {
+        if let Scrolled::Pane(pane) = scroll_bar.scrolled {
+            self.focus = pane;
+        }
+        scroll_bar.top = scroll_bar.top_when_pressed(row);
+        self.scrolling = Some((scroll_bar, row));
+        self.scroll_to(scroll_bar, scroll_bar.top)
+    }
+
+    fn drag_scroll_bar(&mut self, row: u16) -> Option<Action> {
+        let (scroll_bar, pressed_row) = self.scrolling?;
+        self.scroll_to(scroll_bar, scroll_bar.top_when_dragged(pressed_row, row))
+    }
+
+    /// Scrolls to a line. A list moves its selection as little as it takes to keep it in view.
+    fn scroll_to(&mut self, scroll_bar: ScrollBar, top: usize) -> Option<Action> {
+        let last = top + usize::from(scroll_bar.area.height) - 1;
+        match scroll_bar.scrolled {
+            Scrolled::Form => self.editor.as_mut()?.scroll = top,
+            Scrolled::Pane(Pane::Logs) => self.log.scroll_to(top),
+            Scrolled::Pane(Pane::Projects) => {
+                self.regions.project_offset = top;
+                return self.select_project(self.project_index()?.clamp(top, last));
+            }
+            Scrolled::Pane(Pane::Services) => {
+                self.regions.service_offset = top;
+                return self.select_service(self.service_index()?.clamp(top, last));
+            }
+        }
+        None
     }
 
     /// Selects up to the mouse, or to the nearest edge of the log when the mouse is outside it.
@@ -988,6 +1030,72 @@ mod tests {
         assert_eq!(mouse_at(&mut app, RELEASE, logs.x + 1, logs.bottom() - 2), Some(Action::CopySelection));
         mouse_at(&mut app, DRAG, logs.x, logs.y);
         assert_eq!(app.log.selected_text().unwrap(), "95\n96\n97\n98");
+    }
+
+    /// Presses the mouse on the top or bottom row of a scroll bar and drags it to the other end.
+    fn drag_scroll_bar(app: &mut App, scrolled: Scrolled, is_down: bool) -> Option<Action> {
+        draw(app);
+        let bar = app.regions.scroll_bars.iter().find(|bar| bar.scrolled == scrolled).unwrap().area;
+        let (from, to) = if is_down { (bar.top(), bar.bottom() - 1) } else { (bar.bottom() - 1, bar.top()) };
+        mouse_at(app, MouseEventKind::Down(MouseButton::Left), bar.x, from);
+        let action = mouse_at(app, DRAG, 0, to);
+        assert_eq!(mouse_at(app, RELEASE, 0, to), None);
+        mouse_at(app, DRAG, 0, from);
+        draw(app);
+        action
+    }
+
+    #[test]
+    fn dragging_the_log_scroll_bar_scrolls_and_selects_nothing() {
+        let mut app = app_with_log();
+
+        drag_scroll_bar(&mut app, Scrolled::Pane(Pane::Logs), false);
+        assert_eq!(app.log.top(), 0);
+        assert_eq!(app.focus, Pane::Logs);
+        assert!(!app.log.is_selecting());
+
+        drag_scroll_bar(&mut app, Scrolled::Pane(Pane::Logs), true);
+        assert!(app.log.is_following());
+    }
+
+    #[test]
+    fn dragging_a_list_scroll_bar_keeps_the_selection_in_view() {
+        let projects = (0..50).map(|index| fixtures::project(&format!("project-{index}"), vec![])).collect();
+        let mut app = App::new(projects, HashMap::new());
+
+        drag_scroll_bar(&mut app, Scrolled::Pane(Pane::Projects), true);
+        let height = usize::from(app.regions.projects.height);
+        assert_eq!((app.regions.project_offset, app.project_index()), (50 - height, Some(50 - height)));
+
+        drag_scroll_bar(&mut app, Scrolled::Pane(Pane::Projects), false);
+        assert_eq!((app.regions.project_offset, app.project_index()), (0, Some(height - 1)));
+    }
+
+    #[test]
+    fn dragging_the_service_scroll_bar_follows_the_service_it_selects() {
+        let services = (0..50).map(|index| fixtures::service(&format!("service-{index}"))).collect();
+        let mut app = App::new(vec![fixtures::project("shop", services)], HashMap::new());
+
+        let action = drag_scroll_bar(&mut app, Scrolled::Pane(Pane::Services), true);
+
+        assert_eq!(action, Some(Action::FollowLogs(selected_service_id(&app))));
+        assert_eq!(app.service_index(), Some(app.regions.service_offset));
+    }
+
+    #[test]
+    fn dragging_a_form_scroll_bar_scrolls_it() {
+        let mut app = App::new(fixtures::projects(), HashMap::new());
+        app.focus = Pane::Services;
+        app.press(Button::Edit);
+        let mut terminal = Terminal::new(TestBackend::new(80, 12)).unwrap();
+        terminal.draw(|frame| crate::ui::draw(frame, &mut app)).unwrap();
+        let bar = app.regions.scroll_bars[0].area;
+
+        mouse_at(&mut app, MouseEventKind::Down(MouseButton::Left), bar.x, bar.top());
+        mouse_at(&mut app, DRAG, bar.x, bar.bottom());
+        terminal.draw(|frame| crate::ui::draw(frame, &mut app)).unwrap();
+
+        assert!(terminal.backend().to_string().contains("+ Add variable"));
     }
 
     #[test]

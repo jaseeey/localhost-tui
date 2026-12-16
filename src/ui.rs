@@ -3,14 +3,12 @@ use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Margin, Rect, Size};
 use ratatui::style::{Color, Style, Stylize};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{
-    Block, BorderType, Clear, Padding, Paragraph, Row, Scrollbar, ScrollbarOrientation, ScrollbarState, Table,
-    TableState, Wrap,
-};
+use ratatui::widgets::{Block, BorderType, Clear, Padding, Paragraph, Row, Table, TableState, Wrap};
 
 use crate::app::{App, Button, Pane, Question};
 use crate::editor::CellId;
 use crate::editor_view::draw_editor;
+use crate::scroll_bar::{ScrollBar, Scrolled};
 
 const MINIMUM_SIZE: Size = Size { width: 40, height: 10 };
 const SERVICE_BUTTONS: &[(&str, Button)] =
@@ -38,6 +36,7 @@ pub struct Regions {
     pub service_offset: usize,
     /// The cells shown of the open form.
     pub cells: Vec<(Rect, CellId)>,
+    pub scroll_bars: Vec<ScrollBar>,
 }
 
 /// Draws the whole screen and records its clickable regions in the App.
@@ -164,7 +163,7 @@ fn draw_services(frame: &mut Frame, app: &mut App, area: Rect) {
 #[allow(clippy::too_many_arguments)]
 fn draw_list(
     frame: &mut Frame,
-    app: &App,
+    app: &mut App,
     area: Rect,
     pane: Pane,
     table: Table,
@@ -191,7 +190,7 @@ fn draw_list(
     let table = table.block(block).row_highlight_style(highlight).highlight_symbol("› ");
     let mut state = TableState::new().with_offset(offset).with_selected(selected);
     frame.render_stateful_widget(table, area, &mut state);
-    draw_scroll_bar(frame, area, inner, row_count, state.offset(), app.focus == pane);
+    draw_scroll_bar(frame, app, Scrolled::Pane(pane), area, inner, row_count, state.offset());
     (inner, state.offset())
 }
 
@@ -207,26 +206,27 @@ fn draw_logs(frame: &mut Frame, app: &mut App, area: Rect) {
     let inner = block.inner(area);
     let lines = app.log.visible(inner.height.into());
     frame.render_widget(Paragraph::new(lines).scroll((0, app.log.column())).block(block), area);
-    draw_scroll_bar(frame, area, inner, app.log.line_count(), app.log.top(), app.focus == Pane::Logs);
+    let (line_count, top) = (app.log.line_count(), app.log.top());
+    draw_scroll_bar(frame, app, Scrolled::Pane(Pane::Logs), area, inner, line_count, top);
     app.regions.logs = inner;
 }
 
-/// Draws a scroll bar on the right border of `area`, beside its scrolled `content`, if not every line fits.
-pub fn draw_scroll_bar(frame: &mut Frame, area: Rect, content: Rect, line_count: usize, top: usize, has_focus: bool) {
-    let height = usize::from(content.height);
-    if height == 0 || line_count <= height {
-        return;
-    }
+/// Draws a scroll bar on the right border of `area`, beside its scrolled `content`, if not every line fits, and records
+/// where it is.
+pub fn draw_scroll_bar(
+    frame: &mut Frame,
+    app: &mut App,
+    scrolled: Scrolled,
+    area: Rect,
+    content: Rect,
+    line_count: usize,
+    top: usize,
+) {
     let border = Rect { x: area.right() - 1, width: 1, ..content };
-    let color = if has_focus { Color::Cyan } else { Color::Gray };
-    let scroll_bar = Scrollbar::new(ScrollbarOrientation::VerticalRight)
-        .begin_symbol(None)
-        .end_symbol(None)
-        .track_symbol(None)
-        .thumb_style(color);
-    // The widget counts scroll positions, not lines.
-    let mut state = ScrollbarState::new(line_count - height + 1).position(top).viewport_content_length(height);
-    frame.render_stateful_widget(scroll_bar, border, &mut state);
+    let Some(scroll_bar) = ScrollBar::new(scrolled, border, line_count, top) else { return };
+    let has_focus = scrolled == Scrolled::Form || scrolled == Scrolled::Pane(app.focus);
+    scroll_bar.draw(frame, if has_focus { Color::Cyan } else { Color::Gray }.into());
+    app.regions.scroll_bars.push(scroll_bar);
 }
 
 fn pane_block(app: &App, pane: Pane, title: String) -> Block<'static> {
