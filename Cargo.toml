@@ -1,0 +1,17 @@
+[package]
+name = "localhost-tui"
+description = "An unofficial terminal interface for localhost, the local development process manager."
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+rust-version = "1.90"
+
+[dependencies]
+localhost-core = { git = "https://github.com/marcellosso/localhost", tag = "v0.6.1" }
+ratatui = "0.30.2"
+tokio = { version = "1.53.2", features = ["macros", "process", "rt-multi-thread", "signal", "sync", "time"] }
+
+[dev-dependencies]
+portable-pty = "0.9.0"
+tempfile = "3"
+vt100 = "0.18.1"
