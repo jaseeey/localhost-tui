@@ -1,0 +1,12 @@
+[Unit]
+Description=Keep localhost's Services running without its desktop app
+
+[Service]
+ExecStart=%h/.cargo/bin/localhost-tui keep-alive
+Restart=always
+RestartSec=5
+# The daemon may be started from here. Leave it to stop its Services in its own time.
+KillMode=process
+
+[Install]
+WantedBy=default.target
