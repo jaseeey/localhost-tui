@@ -4,3 +4,4 @@
 pub mod app;
 pub mod connection;
 pub mod keep_alive;
+pub mod log_view;

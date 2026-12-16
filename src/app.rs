@@ -3,6 +3,11 @@ use std::collections::HashMap;
 use localhost_core::{Id, Project, Service, ServiceStatus};
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 
+use crate::log_view::LogView;
+
+const PAGE_LINES: usize = 10;
+const SIDEWAYS_COLUMNS: i32 = 8;
+
 /// The part of the screen that receives the navigation keys.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Pane {
@@ -42,6 +47,7 @@ pub struct App {
     pub message: Option<String>,
     pub is_keep_alive_on: bool,
     pub confirming: Option<Id>,
+    pub log: LogView,
     projects: Vec<Project>,
     statuses: HashMap<Id, ServiceStatus>,
     selected_project_id: Option<Id>,
@@ -58,6 +64,7 @@ impl App {
             message: None,
             is_keep_alive_on: false,
             confirming: None,
+            log: LogView::default(),
             projects,
             statuses,
             selected_project_id,
@@ -110,9 +117,12 @@ impl App {
                 self.focus = self.focus.preceding();
                 None
             }
-            KeyCode::Up | KeyCode::Char('k') => self.move_selection(-1),
-            KeyCode::Down | KeyCode::Char('j') => self.move_selection(1),
-            _ => None,
+            KeyCode::Up | KeyCode::Char('k') if self.focus != Pane::Logs => self.move_selection(-1),
+            KeyCode::Down | KeyCode::Char('j') if self.focus != Pane::Logs => self.move_selection(1),
+            _ => {
+                self.scroll_log(key.code);
+                None
+            }
         }
     }
 
@@ -127,6 +137,19 @@ impl App {
                 self.select_service(index)
             }
             Pane::Logs => None,
+        }
+    }
+
+    fn scroll_log(&mut self, code: KeyCode) {
+        match code {
+            KeyCode::PageUp => self.log.scroll_up(PAGE_LINES),
+            KeyCode::PageDown => self.log.scroll_down(PAGE_LINES),
+            KeyCode::End => self.log.follow(),
+            KeyCode::Up | KeyCode::Char('k') => self.log.scroll_up(1),
+            KeyCode::Down | KeyCode::Char('j') => self.log.scroll_down(1),
+            KeyCode::Left if self.focus == Pane::Logs => self.log.scroll_sideways(-SIDEWAYS_COLUMNS),
+            KeyCode::Right if self.focus == Pane::Logs => self.log.scroll_sideways(SIDEWAYS_COLUMNS),
+            _ => {}
         }
     }
 
@@ -280,7 +303,7 @@ impl Pane {
 mod tests {
     use std::sync::Arc;
 
-    use localhost_core::{Key, MemorySecretStore, NewService, Origin, ProjectLibrary};
+    use localhost_core::{Key, MemorySecretStore, NewService, Origin, OutputChannel, OutputLine, ProjectLibrary};
 
     use super::*;
 
@@ -507,5 +530,61 @@ mod tests {
 
         assert_eq!(app.set_projects(changed), Some(Action::FollowLogs(Some(web))));
         assert_eq!(selected_service_id(&app), Some(web));
+    }
+
+    /// An App whose log shows lines 97 to 99 of 100, three at a time.
+    fn app_with_log() -> App {
+        let lines: Vec<OutputLine> =
+            (0..100).map(|index| OutputLine::new(OutputChannel::Stdout, index.to_string())).collect();
+        let mut app = App::new(fixture(), HashMap::new());
+        app.log.replace(&lines);
+        app
+    }
+
+    fn top_line(app: &mut App) -> String {
+        app.log.visible(3)[0].to_string()
+    }
+
+    #[test]
+    fn log_keys_scroll_from_any_pane() {
+        for pane in [Pane::Projects, Pane::Services, Pane::Logs] {
+            let mut app = app_with_log();
+            app.focus = pane;
+
+            app.handle_key(key(KeyCode::PageUp));
+            app.handle_key(key(KeyCode::PageUp));
+            assert_eq!(top_line(&mut app), "77");
+            app.handle_key(key(KeyCode::PageDown));
+            assert_eq!(top_line(&mut app), "87");
+            app.handle_key(key(KeyCode::End));
+            assert_eq!(top_line(&mut app), "97");
+        }
+    }
+
+    #[test]
+    fn arrows_scroll_the_focused_log() {
+        let projects = fixture();
+        let web = projects[0].services[0].id;
+        let mut app = app_with_log();
+        app.set_projects(projects);
+        app.focus = Pane::Logs;
+
+        app.handle_key(key(KeyCode::Up));
+        app.handle_key(key(KeyCode::Right));
+
+        assert_eq!(top_line(&mut app), "96");
+        assert_eq!(app.log.column(), 8);
+        assert_eq!(selected_service_id(&app), Some(web));
+    }
+
+    #[test]
+    fn choosing_the_selected_project_again_keeps_its_service() {
+        let projects = fixture();
+        let api = projects[0].services[1].id;
+        let mut app = App::new(projects, HashMap::new());
+        app.select_service(1);
+
+        assert_eq!(app.select_project(0), None);
+        assert_eq!(selected_service_id(&app), Some(api));
     }
 }
