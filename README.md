@@ -1,7 +1,7 @@
 # localhost-tui
 
 A terminal interface for [localhost](https://github.com/marcellosso/localhost), the local development process manager.
-See your projects, start and stop their services, and follow their logs without opening the desktop app or using your
+See and edit your projects, start and stop their services, and follow their logs without opening the desktop app or using your
 graphics card.
 
 It connects to localhost's own background daemon, so it shows the same projects and services as the desktop app and the
@@ -18,7 +18,8 @@ This is an unofficial project. It isn't made or supported by localhost's author.
 │ready in 412 ms                                                               │
 │                                                                              │
 └──────────────────────────────────────────────────────────────────────────────┘
-s start  x stop  r restart  S start all  X stop all  q quit
+s start  x stop  r restart  S start all  X stop all  a add  e edit  d delete
+v variables  q quit
 ```
 
 ## Requirements
@@ -65,6 +66,8 @@ version may refuse to work with it.
 | `↑` `↓` or `k` `j` | Move through a list, or scroll the logs when they have focus |
 | `s` `x` `r` | Start, stop or restart the selected service |
 | `S` `X` | Start or stop the whole project |
+| `a` `e` `d` | Add, edit or delete a project or service, depending on which list has focus |
+| `v` | Edit the project's variables and profiles |
 | `PgUp` `PgDn` | Scroll the logs |
 | `←` `→` | Scroll long log lines sideways when the logs have focus |
 | `End` | Follow the newest log lines again |
@@ -80,10 +83,22 @@ press `End`.
 Copying uses `wl-copy` on Wayland or `xclip` on X11. Without them, or over SSH, it relies on your terminal supporting
 clipboard access (OSC 52). To use the terminal's own selection instead, hold `Shift` in most terminals.
 
+## Adding and editing
+
+Forms offer the same options as the desktop app, including what a service starts after. Move with `Tab` or the arrows,
+tick boxes with `Space`, save with `Ctrl+S` and leave with `Esc`. The mouse works too.
+
+- **Projects:** type a folder and move on. localhost-tui looks in it for services, and you tick the ones to add.
+- **Secrets:** tick "secret" next to a variable to keep its value in your system's secret store. It stays hidden until you
+  choose "show".
+- **Deleting:** stops the services first, then removes their settings, secrets and logs. It can't be undone, but your
+  project's folder isn't touched.
+- **Running services:** changes apply when they restart.
+
 ## What it doesn't do
 
-Add and edit projects, services and secrets in the desktop app, or ask your agent to add a project over MCP. Projects on
-other machines aren't shown.
+Use the desktop app to merge or split the services found in a folder, look for services in a project you already have, or
+import and export project files. Projects on other machines aren't shown.
 
 ## Graphics memory
 
