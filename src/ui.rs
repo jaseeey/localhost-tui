@@ -25,6 +25,8 @@ const GROUP_GAP: u16 = 4;
 const SMALLEST_LIST: u16 = 5;
 const QUESTION_WIDTH: u16 = 64;
 const NOTICE_LINE_LIMIT: u16 = 3;
+/// Shorter terminals need every row for the logs.
+const ROOMY_HEIGHT: u16 = 16;
 
 /// Where a frame drew what can be clicked. List and log areas exclude their borders.
 #[derive(Clone, Debug, Default)]
@@ -58,9 +60,10 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
     let footer_height = buttons.last().map_or(0, |(button, _, _)| button.bottom());
     let problem = app.message.as_ref().map(|message| Line::from(message.replace('\n', " ")).red());
     let problem_height = problem.as_ref().map_or(0, |line| text_height(line, area.width).min(NOTICE_LINE_LIMIT));
-    let [lists, logs, problem_area, footer] = Layout::vertical([
+    let [lists, logs, _, problem_area, footer] = Layout::vertical([
         Constraint::Length(list_height(app, area.height)),
         Constraint::Fill(1),
+        Constraint::Length(u16::from(area.height >= ROOMY_HEIGHT)),
         Constraint::Length(problem_height),
         Constraint::Length(footer_height),
     ])
@@ -428,6 +431,17 @@ mod tests {
 
         let wrapped = screen(&mut app, 80, 24);
         assert!(!wrapped.contains('▄') && wrapped.contains("end"), "{wrapped}");
+    }
+
+    #[test]
+    fn an_empty_row_separates_the_logs_from_the_buttons_if_there_is_room() {
+        for (height, gap) in [(24, 1), (12, 0)] {
+            let mut app = app();
+            screen(&mut app, 80, height);
+
+            let border = app.regions.logs.bottom();
+            assert_eq!(app.regions.buttons[0].0.y, border + 1 + gap);
+        }
     }
 
     #[test]
