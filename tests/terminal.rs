@@ -2,8 +2,11 @@
 
 mod common;
 
+use std::fs::Permissions;
 use std::io::{Read, Write};
 use std::num::NonZero;
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -36,7 +39,8 @@ impl Screen {
         command.env_clear();
         command.env("HOME", daemon.home());
         command.env("XDG_DATA_HOME", daemon.home());
-        command.env("PATH", "/usr/bin:/bin");
+        command.env("PATH", format!("{}:/usr/bin:/bin", daemon.home().join("bin").display()));
+        command.env("WAYLAND_DISPLAY", "none");
         command.env("TERM", "xterm-256color");
         let child = pty.slave.spawn_command(command).unwrap();
         drop(pty.slave);
@@ -103,6 +107,22 @@ impl Screen {
         let found = screen.lines().enumerate().find_map(|(row, line)| Some((line.find(text)?, line, row)));
         let (start, line, row) = found.unwrap();
         (line[..start].chars().count() + 1, row + 1)
+    }
+
+    /// Presses the mouse on `from` and drags it to the end of `to`, without letting go.
+    fn drag(&mut self, from: &str, to: &str) {
+        let (column, row) = self.position_of(from);
+        self.send(&format!("\x1b[<0;{column};{row}M"));
+        let (column, row) = self.position_of(to);
+        self.move_held_mouse(column + to.len() - 1, row);
+    }
+
+    fn move_held_mouse(&mut self, column: usize, row: usize) {
+        self.send(&format!("\x1b[<32;{column};{row}M"));
+    }
+
+    fn release_mouse(&mut self) {
+        self.send("\x1b[<0;1;1m");
     }
 
     fn resize(&self, rows: u16, cols: u16) {
@@ -208,10 +228,16 @@ fn stopping_a_project_can_be_cancelled_then_confirmed() {
     screen.wait_for_state("api", "stopped");
 }
 
-#[test]
-fn keys_and_the_wheel_scroll_the_log() {
+/// A Daemon whose one Service prints `line 0.` to `line 199.`
+fn counting_shop() -> Daemon {
     let daemon = Daemon::start();
     daemon.add_project("shop", &[("web", "for n in $(seq 0 199); do echo line $n.; done; sleep 1000")]);
+    daemon
+}
+
+#[test]
+fn keys_and_the_wheel_scroll_the_log() {
+    let daemon = counting_shop();
     let mut screen = Screen::open(&daemon);
     screen.send("s");
     screen.wait_for("line 199.");
@@ -255,4 +281,63 @@ fn the_terminal_is_restored_on_quit_and_sigterm() {
     assert!(std::process::Command::new("kill").args(["-TERM", &process_id]).status().unwrap().success());
     assert!(screen.wait_for_exit().success());
     screen.assert_restored();
+}
+
+#[test]
+fn dragging_over_the_log_copies_just_that_text() {
+    let daemon = counting_shop();
+    let copied = fake_wl_copy(&daemon);
+    let mut screen = Screen::open(&daemon);
+    screen.send("s");
+    screen.wait_for("line 199.");
+
+    screen.drag("line 195.", "line 197.");
+    screen.release_mouse();
+
+    screen.wait_for("Copied 3 lines");
+    wait_for_file(&copied, "line 195.\nline 196.\nline 197.");
+    let raw = String::from_utf8_lossy(&screen.output.lock().unwrap().raw).into_owned();
+    assert!(raw.contains("\x1b]52;c;bGluZSAxOTUuCmxpbmUgMTk2LgpsaW5lIDE5Ny4="), "the terminal wasn't asked to copy");
+}
+
+#[test]
+fn holding_the_mouse_above_the_log_selects_lines_that_were_out_of_sight() {
+    let daemon = counting_shop();
+    let copied = fake_wl_copy(&daemon);
+    let mut screen = Screen::open(&daemon);
+    screen.send("s");
+    screen.wait_for("line 199.");
+    assert!(!screen.text().contains("line 150."));
+
+    screen.drag("line 199.", "line 199.");
+    screen.move_held_mouse(2, 1);
+    screen.wait_for("line 150.");
+    screen.release_mouse();
+
+    screen.wait_for("Copied");
+    let text = wait_for_file(&copied, "line 150.\nline 151.\n");
+    assert!(text.ends_with("line 198.\nl"), "{text}");
+}
+
+/// Puts a `wl-copy` on the program's PATH that writes to the returned file, not the real clipboard.
+fn fake_wl_copy(daemon: &Daemon) -> PathBuf {
+    let folder = daemon.home().join("bin");
+    let copied = daemon.home().join("copied");
+    std::fs::create_dir_all(&folder).unwrap();
+    let command = folder.join("wl-copy");
+    std::fs::write(&command, format!("#!/bin/sh\ncat > '{}'\n", copied.display())).unwrap();
+    std::fs::set_permissions(&command, Permissions::from_mode(0o755)).unwrap();
+    copied
+}
+
+fn wait_for_file(path: &Path, text: &str) -> String {
+    let deadline = Instant::now() + PATIENCE;
+    loop {
+        let contents = std::fs::read_to_string(path).unwrap_or_default();
+        if contents.contains(text) {
+            return contents;
+        }
+        assert!(Instant::now() < deadline, "never copied: {text}\n{contents}");
+        std::thread::sleep(Duration::from_millis(20));
+    }
 }

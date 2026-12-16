@@ -2,6 +2,7 @@
 //! Projects and Services as the desktop app and `localhost mcp`.
 
 pub mod app;
+mod clipboard;
 pub mod connection;
 #[cfg(test)]
 mod fixtures;

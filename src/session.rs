@@ -11,6 +11,7 @@ use tokio::sync::mpsc::{self, UnboundedReceiver, UnboundedSender};
 use tokio::task::JoinHandle;
 
 use crate::app::{Action, App};
+use crate::clipboard;
 use crate::connection::{DaemonCommand, describe, open_targets};
 
 const RECONNECT_INTERVAL: Duration = Duration::from_secs(2);
@@ -76,6 +77,7 @@ impl Session {
     pub fn perform(&mut self, action: Action) {
         match action {
             Action::FollowLogs(service_id) => self.follow(service_id),
+            Action::CopySelection => self.copy_selection(),
             Action::Quit => {}
             _ => {
                 let targets = self.targets.clone();
@@ -86,6 +88,15 @@ impl Session {
                     }
                 });
             }
+        }
+    }
+
+    fn copy_selection(&mut self) {
+        let Some(text) = self.app.log.selected_text() else { return };
+        let count = text.lines().count();
+        match clipboard::copy(&text) {
+            Ok(()) => self.app.notice = Some(format!("Copied {count} {}", if count == 1 { "line" } else { "lines" })),
+            Err(err) => self.app.message = Some(format!("Couldn't copy: {err}")),
         }
     }
 
@@ -178,7 +189,7 @@ async fn act(targets: &Targets, action: Action) -> Result<(), LocalhostError> {
         Action::Stop(service_id) => targets.stop(service_id, Origin::Cli).await?,
         Action::StartAll(project_id) => return targets.start_all(project_id, Origin::Cli).await,
         Action::StopAll(project_id) => return targets.stop_all(project_id, Origin::Cli).await,
-        Action::FollowLogs(_) | Action::Quit => return Ok(()),
+        Action::FollowLogs(_) | Action::CopySelection | Action::Quit => return Ok(()),
     };
     match status.run.and_then(|run| run.failure) {
         Some(failure) if status.state == ServiceState::Failed => Err(failure),

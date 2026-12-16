@@ -87,6 +87,7 @@ fn place_buttons(width: u16) -> Vec<(Rect, &'static str, Button)> {
 fn notice(app: &App) -> Option<Line<'static>> {
     match &app.message {
         Some(message) => Some(Line::from(message.replace('\n', " ")).red()),
+        None if app.notice.is_some() => app.notice.clone().map(|notice| Line::from(notice).green()),
         None if !app.is_keep_alive_on => Some(Line::from("keep-alive off: quitting may stop services").yellow()),
         None => None,
     }

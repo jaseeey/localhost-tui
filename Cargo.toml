@@ -7,6 +7,8 @@ license = "MIT"
 rust-version = "1.90"
 
 [dependencies]
+# The version ratatui uses, for its clipboard support.
+crossterm = { version = "0.29.0", features = ["osc52"] }
 localhost-core = { git = "https://github.com/marcellosso/localhost", tag = "v0.6.1" }
 ratatui = "0.30.2"
 tokio = { version = "1.53.2", features = ["macros", "process", "rt-multi-thread", "signal", "sync", "time"] }

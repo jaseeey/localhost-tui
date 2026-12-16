@@ -68,10 +68,17 @@ version may refuse to work with it.
 | `PgUp` `PgDn` | Scroll the logs |
 | `←` `→` | Scroll long log lines sideways when the logs have focus |
 | `End` | Follow the newest log lines again |
+| `Esc` | Clear the selected log text |
 | `q`, `Ctrl+C` | Quit |
 
-You can also click a project, a service or any button, and use the wheel over a list or the logs. Most terminals let you
-select text while holding `Shift`.
+You can also click a project, a service or any button, and use the wheel over a list or the logs.
+
+To copy part of a log, drag over it and let go. To select more than fits on screen, hold the mouse above or below the
+logs, or turn the wheel while dragging. The log stays still while text is selected, and new lines wait below until you
+press `End`.
+
+Copying uses `wl-copy` on Wayland or `xclip` on X11. Without them, or over SSH, it relies on your terminal supporting
+clipboard access (OSC 52). To use the terminal's own selection instead, hold `Shift` in most terminals.
 
 ## What it doesn't do
 

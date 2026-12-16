@@ -30,6 +30,7 @@ pub enum Action {
     StartAll(Id),
     StopAll(Id),
     FollowLogs(Option<Id>),
+    CopySelection,
     Quit,
 }
 
@@ -49,12 +50,17 @@ pub enum Button {
 /// The interface state: the Projects, the selection, the focused pane and any Project awaiting confirmation.
 pub struct App {
     pub focus: Pane,
+    /// What went wrong last.
     pub message: Option<String>,
+    /// What went well last, shown until the next key or click.
+    pub notice: Option<String>,
     pub is_keep_alive_on: bool,
     pub confirming: Option<Id>,
     pub log: LogView,
     /// Where the last frame drew what can be clicked.
     pub regions: Regions,
+    /// Where the mouse is while its button, pressed on the log, is held.
+    dragging: Option<Position>,
     projects: Vec<Project>,
     statuses: HashMap<Id, ServiceStatus>,
     selected_project_id: Option<Id>,
@@ -69,10 +75,12 @@ impl App {
         App {
             focus: Pane::Projects,
             message: None,
+            notice: None,
             is_keep_alive_on: false,
             confirming: None,
             log: LogView::default(),
             regions: Regions::default(),
+            dragging: None,
             projects,
             statuses,
             selected_project_id,
@@ -103,6 +111,7 @@ impl App {
         if key.kind == KeyEventKind::Release {
             return None;
         }
+        self.notice = None;
         if self.confirming.is_some() {
             return self.press(confirmation_button(key));
         }
@@ -139,6 +148,15 @@ impl App {
         let position = Position::new(event.column, event.row);
         match event.kind {
             MouseEventKind::Down(MouseButton::Left) => self.click(position),
+            MouseEventKind::Drag(MouseButton::Left) => {
+                *self.dragging.as_mut()? = position;
+                self.extend_selection();
+                None
+            }
+            MouseEventKind::Up(MouseButton::Left) => {
+                self.dragging.take()?;
+                self.log.selected_text().map(|_| Action::CopySelection)
+            }
             MouseEventKind::ScrollUp => self.turn_wheel(position, -1),
             MouseEventKind::ScrollDown => self.turn_wheel(position, 1),
             _ => None,
@@ -146,6 +164,8 @@ impl App {
     }
 
     fn click(&mut self, position: Position) -> Option<Action> {
+        self.notice = None;
+        self.dragging = None;
         let button = self.regions.buttons.iter().find(|(area, _)| area.contains(position)).map(|(_, button)| *button);
         if self.confirming.is_some() {
             return self.press(button.filter(|button| matches!(button, Button::Confirm | Button::Cancel))?);
@@ -164,7 +184,51 @@ impl App {
                 let row = position.y - self.regions.services.y;
                 self.select_service(self.regions.service_offset + usize::from(row))
             }
-            Pane::Logs => None,
+            Pane::Logs => {
+                let (row, column) = self.place_in_log(position);
+                self.log.press(row, column);
+                self.dragging = Some(position);
+                None
+            }
+        }
+    }
+
+    /// Selects up to the mouse, or to the nearest edge of the log when the mouse is outside it.
+    fn extend_selection(&mut self) {
+        if let Some(position) = self.dragging {
+            let (row, column) = self.place_in_log(position);
+            self.log.drag_to(row, column);
+        }
+    }
+
+    fn place_in_log(&self, position: Position) -> (usize, usize) {
+        let logs = self.regions.logs;
+        let row = position.y.clamp(logs.y, logs.bottom().saturating_sub(1).max(logs.y)) - logs.y;
+        let column = position.x.clamp(logs.x, logs.right().saturating_sub(1).max(logs.x)) - logs.x;
+        (row.into(), column.into())
+    }
+
+    /// Whether the mouse is held above or below the log, which scrolls it until the mouse comes back.
+    pub fn is_auto_scrolling(&self) -> bool {
+        let logs = self.regions.logs;
+        self.dragging.is_some_and(|position| position.y < logs.y || position.y >= logs.bottom())
+    }
+
+    /// Scrolls one line towards the mouse and selects it.
+    pub fn auto_scroll(&mut self) {
+        if let Some(position) = self.dragging.filter(|_| self.is_auto_scrolling()) {
+            self.scroll_log_by(1, if position.y < self.regions.logs.y { -1 } else { 1 });
+        }
+    }
+
+    fn scroll_log_by(&mut self, lines: usize, direction: isize) {
+        if direction < 0 {
+            self.log.scroll_up(lines);
+        } else {
+            self.log.scroll_down(lines);
+        }
+        if self.log.is_selecting() {
+            self.extend_selection();
         }
     }
 
@@ -173,8 +237,7 @@ impl App {
             return None;
         }
         match self.pane_at(position)? {
-            Pane::Logs if direction < 0 => self.log.scroll_up(WHEEL_LINES),
-            Pane::Logs => self.log.scroll_down(WHEEL_LINES),
+            Pane::Logs => self.scroll_log_by(WHEEL_LINES, direction),
             list => return self.move_selection(list, direction),
         }
         None
@@ -208,6 +271,7 @@ impl App {
             KeyCode::PageUp => self.log.scroll_up(PAGE_LINES),
             KeyCode::PageDown => self.log.scroll_down(PAGE_LINES),
             KeyCode::End => self.log.follow(),
+            KeyCode::Esc => self.log.clear_selection(),
             KeyCode::Up | KeyCode::Char('k') => self.log.scroll_up(1),
             KeyCode::Down | KeyCode::Char('j') => self.log.scroll_down(1),
             KeyCode::Left if self.focus == Pane::Logs => self.log.scroll_sideways(-SIDEWAYS_COLUMNS),
@@ -779,5 +843,100 @@ mod tests {
                 assert_eq!(action, expected, "at {column}, {row}");
             }
         }
+    }
+
+    fn mouse_at(app: &mut App, kind: MouseEventKind, column: u16, row: u16) -> Option<Action> {
+        app.handle_mouse(MouseEvent { kind, column, row, modifiers: KeyModifiers::NONE })
+    }
+
+    const DRAG: MouseEventKind = MouseEventKind::Drag(MouseButton::Left);
+    const RELEASE: MouseEventKind = MouseEventKind::Up(MouseButton::Left);
+
+    #[test]
+    fn dragging_over_the_log_selects_and_releasing_copies() {
+        let mut app = app_with_log();
+        assert_eq!(click_on(&mut app, "95"), None);
+        let logs = app.regions.logs;
+
+        mouse_at(&mut app, DRAG, logs.x + 1, logs.bottom() - 2);
+
+        assert_eq!(app.log.selected_text().unwrap(), "95\n96\n97\n98");
+        assert_eq!(mouse_at(&mut app, RELEASE, logs.x + 1, logs.bottom() - 2), Some(Action::CopySelection));
+        mouse_at(&mut app, DRAG, logs.x, logs.y);
+        assert_eq!(app.log.selected_text().unwrap(), "95\n96\n97\n98");
+    }
+
+    #[test]
+    fn clicking_the_log_copies_nothing_and_clears_the_selection() {
+        let mut app = app_with_log();
+        click_on(&mut app, "95");
+        let logs = app.regions.logs;
+        mouse_at(&mut app, DRAG, logs.x + 1, logs.y);
+        mouse_at(&mut app, RELEASE, logs.x + 1, logs.y);
+
+        click_on(&mut app, "97");
+
+        assert_eq!(mouse_at(&mut app, RELEASE, logs.x, logs.y), None);
+        assert_eq!(app.log.selected_text(), None);
+    }
+
+    #[test]
+    fn holding_the_mouse_above_the_log_keeps_selecting_older_lines() {
+        let mut app = app_with_log();
+        click_on(&mut app, "99");
+        let logs = app.regions.logs;
+        mouse_at(&mut app, DRAG, logs.x, logs.y);
+        assert!(!app.is_auto_scrolling());
+
+        mouse_at(&mut app, DRAG, logs.x, logs.y - 1);
+        assert!(app.is_auto_scrolling());
+        for _ in 0..200 {
+            app.auto_scroll();
+            draw(&mut app);
+        }
+
+        let text = app.log.selected_text().unwrap();
+        assert!(text.starts_with("0\n1\n2\n"), "{text}");
+        assert_eq!(text.lines().count(), 100);
+        mouse_at(&mut app, RELEASE, logs.x, logs.y - 1);
+        assert!(!app.is_auto_scrolling());
+    }
+
+    #[test]
+    fn the_wheel_extends_a_selection_being_dragged() {
+        let mut app = app_with_log();
+        click_on(&mut app, "99");
+        let logs = app.regions.logs;
+        mouse_at(&mut app, DRAG, logs.x, logs.y);
+        let lines_before = app.log.selected_text().unwrap().lines().count();
+
+        mouse_at(&mut app, MouseEventKind::ScrollUp, logs.x, logs.y);
+
+        assert_eq!(app.log.selected_text().unwrap().lines().count(), lines_before + 3);
+    }
+
+    #[test]
+    fn escape_clears_the_selection() {
+        let mut app = app_with_log();
+        click_on(&mut app, "95");
+        let logs = app.regions.logs;
+        mouse_at(&mut app, DRAG, logs.x + 1, logs.y);
+        mouse_at(&mut app, RELEASE, logs.x + 1, logs.y);
+
+        app.handle_key(key(KeyCode::Esc));
+
+        assert_eq!(app.log.selected_text(), None);
+    }
+
+    #[test]
+    fn dragging_outside_the_log_selects_nothing() {
+        let mut app = app_with_log();
+        click_on(&mut app, "web");
+        let logs = app.regions.logs;
+
+        mouse_at(&mut app, DRAG, logs.x + 1, logs.y + 1);
+
+        assert_eq!(app.log.selected_text(), None);
+        assert!(!app.is_auto_scrolling());
     }
 }

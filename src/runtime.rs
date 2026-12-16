@@ -10,6 +10,7 @@ use tokio::process::Command;
 use tokio::signal::unix::{SignalKind, signal};
 use tokio::sync::mpsc::{self, UnboundedReceiver};
 use tokio::sync::watch;
+use tokio::time::MissedTickBehavior;
 
 use crate::app::Action;
 use crate::connection::daemon_command;
@@ -17,6 +18,7 @@ use crate::session::Session;
 use crate::ui;
 
 const KEEP_ALIVE_UNIT: &str = "localhost-tui.service";
+const AUTO_SCROLL_INTERVAL: Duration = Duration::from_millis(40);
 const KEEP_ALIVE_CHECK_INTERVAL: Duration = Duration::from_secs(10);
 
 /// Runs the interface on this terminal until the user quits or the program is told to end.
@@ -53,6 +55,8 @@ impl Drop for Screen {
 async fn show(session: &mut Session, terminal: &mut DefaultTerminal) -> std::io::Result<()> {
     let mut input = read_input();
     let mut keep_alive = watch_keep_alive().await;
+    let mut auto_scroll = tokio::time::interval(AUTO_SCROLL_INTERVAL);
+    auto_scroll.set_missed_tick_behavior(MissedTickBehavior::Delay);
     let mut terminate = signal(SignalKind::terminate())?;
     let mut hang_up = signal(SignalKind::hangup())?;
     loop {
@@ -67,6 +71,7 @@ async fn show(session: &mut Session, terminal: &mut DefaultTerminal) -> std::io:
             }
             _ = session.next() => {}
             Ok(()) = keep_alive.changed() => {}
+            _ = auto_scroll.tick(), if session.app.is_auto_scrolling() => session.app.auto_scroll(),
             _ = terminate.recv() => return Ok(()),
             _ = hang_up.recv() => return Ok(()),
         }
