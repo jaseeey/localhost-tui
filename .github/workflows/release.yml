@@ -38,9 +38,27 @@ jobs:
           path: ${{ env.ARCHIVE }}
           if-no-files-found: error
 
+  arch:
+    name: Package for Arch Linux
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    container: archlinux:base-devel
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          merge-multiple: true
+      - run: packaging/arch/build.sh "${GITHUB_REF_NAME#v}" localhost-tui-x86_64-linux.tar.gz
+      - uses: actions/upload-artifact@v7
+        with:
+          name: localhost-tui-x86_64.pkg.tar.zst
+          path: localhost-tui-x86_64.pkg.tar.zst
+          if-no-files-found: error
+
   draft:
     name: Draft the release
-    needs: build
+    needs: [build, arch]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -48,8 +66,8 @@ jobs:
       - uses: actions/download-artifact@v8
         with:
           merge-multiple: true
-      - run: sha256sum localhost-tui-*.tar.gz | tee SHA256SUMS
-      - run: gh release create "$GITHUB_REF_NAME" --draft --verify-tag --generate-notes localhost-tui-*.tar.gz SHA256SUMS
+      - run: sha256sum localhost-tui-* | tee SHA256SUMS
+      - run: gh release create "$GITHUB_REF_NAME" --draft --verify-tag --generate-notes localhost-tui-* SHA256SUMS
         env:
           GH_REPO: ${{ github.repository }}
           GH_TOKEN: ${{ github.token }}

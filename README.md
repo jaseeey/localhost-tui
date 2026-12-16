@@ -20,10 +20,12 @@ You need:
 - **Linux on x86_64.** macOS is untested.
 - **[localhost](https://github.com/marcellosso/localhost#install) 0.6.1**, the release this is tested with. Releases from
   0.5.0 speak the same protocol, so they should work too.
-- **The `localhost` command.** The `.deb` and `.rpm` packages include it. With the AppImage, open the desktop app once and
-  choose **Settings › Agents › Use localhost in a terminal › Add to PATH**.
+- **The `localhost` command.** localhost's own `.deb` and `.rpm` packages include it. On Arch Linux and others, use its
+  AppImage: open the desktop app once and choose **Settings › Agents › Use localhost in a terminal › Add to PATH**.
 
-Then install the latest release in `~/.local/bin`:
+### Any Linux distribution
+
+Install the latest release in `~/.local/bin`:
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/jaseeey/localhost-tui/main/install.sh | sh
@@ -32,10 +34,13 @@ curl -fsSL https://raw.githubusercontent.com/jaseeey/localhost-tui/main/install.
 The [script](install.sh) checks the download against its published checksum and doesn't need `sudo`. You can also download
 the program yourself from the [releases page](https://github.com/jaseeey/localhost-tui/releases).
 
-Start it with:
+### Arch Linux
+
+Download the package from the latest release and install it with pacman:
 
 ```sh
-localhost-tui
+curl -fLO https://github.com/jaseeey/localhost-tui/releases/latest/download/localhost-tui-x86_64.pkg.tar.zst
+sudo pacman -U localhost-tui-x86_64.pkg.tar.zst
 ```
 
 ### From source
@@ -48,7 +53,9 @@ cargo install --locked --git https://github.com/jaseeey/localhost-tui
 
 ### Updating
 
-Run the install command again. To install a particular release instead, add its version:
+Install it again the same way. `pacman -Syu` doesn't update the Arch package, as it isn't in a repository.
+
+To get a particular release with the script, add its version:
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/jaseeey/localhost-tui/main/install.sh | sh -s -- v0.1.0
@@ -56,19 +63,24 @@ curl -fsSL https://raw.githubusercontent.com/jaseeey/localhost-tui/main/install.
 
 ### Uninstalling
 
-Turn the [keep-alive](#keeping-services-running) off, then delete the program and the keep-alive's service file:
+Turn the [keep-alive](#keeping-services-running) off, then delete the program:
 
-```sh
-rm -f ~/.local/bin/localhost-tui ~/.config/systemd/user/localhost-tui.service
-```
+| Installed with | Remove with |
+|---|---|
+| The script | `rm ~/.local/bin/localhost-tui` |
+| pacman | `sudo pacman -R localhost-tui-bin` |
+| Cargo | `cargo uninstall localhost-tui` |
+
+If you ever turned the keep-alive on, delete its service file too:
+`rm ~/.config/systemd/user/localhost-tui.service`
 
 Your projects belong to localhost and stay as they are.
 
 ## Getting started
 
-Your localhost projects are on the left, the selected project's services on the right, and the selected service's logs
-below. `Tab` moves between the three, and the arrow keys move within them. The buttons along the bottom show the keys for
-where you are.
+Run `localhost-tui`. Your localhost projects are on the left, the selected project's services on the right, and the
+selected service's logs below. `Tab` moves between the three, and the arrow keys move within them. The buttons along the
+bottom show the keys for where you are.
 
 1. Select a project, press `Tab`, and select a service.
 2. Press `s` to start it, or `S` to start the whole project. `x` and `X` stop them again.
@@ -181,7 +193,7 @@ The tests run localhost's real daemon code on a temporary folder, and drive the 
 presses and mouse events. They don't touch your own projects. `cargo run` does use them.
 
 To release a version, set it in `Cargo.toml`, run `cargo check` to update `Cargo.lock`, commit both, then push a matching
-tag such as `v0.1.0`. GitHub tests and builds it and drafts a release for you to publish.
+tag such as `v0.1.0`. GitHub tests and builds it, packages it for Arch Linux, and drafts a release for you to publish.
 
 ## Licence
 
