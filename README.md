@@ -1,97 +1,140 @@
 # localhost-tui
 
-A terminal interface for [localhost](https://github.com/marcellosso/localhost), the local development process manager.
-See and edit your projects, start and stop their services, and follow their logs without opening the desktop app or using your
-graphics card.
+A terminal interface for [localhost](https://www.getlocalhost.app), the local development process manager. Start and stop
+your dev servers, follow their logs and edit your projects without opening the desktop app.
 
-It connects to localhost's own background daemon, so it shows the same projects and services as the desktop app and the
-coding agents that use `localhost mcp`. When an agent starts a service, you see it here straight away.
+- **The same projects and services.** It connects to localhost's own background daemon, so it stays in step with the
+  desktop app and with coding agents that use `localhost mcp`. When an agent starts a service, you see it straight away.
+- **Nothing on the graphics card.** It draws text in your terminal, which leaves your video memory for other things, such
+  as a local AI model.
+- **Keyboard or mouse.** Everything works with either, including scrolling and copying part of a log.
+- **Services keep running.** An optional [background service](#keeping-services-running) does what leaving the desktop app
+  open does.
 
 This is an unofficial project. It isn't made or supported by localhost's author.
 
-```text
-╭ Projects ────────────────╮╭ Services ─────────────────────── K keep-alive on ╮
-│ › shop                   ││ › ● web                          running   :3000 │
-│   blog                   ││   ● api                          stopped         │
-│                          ││   ● worker                       stopped         │
-╰──────────────────────────╯╰──────────────────────────────────────────────────╯
-╭ Logs: web ───────────────────────────────────────────────────────────────────╮
-│ ready in 412 ms                                                              │
-│                                                                              │
-╰──────────────────────────────────────────────────────────────────────────────╯
-s start  x stop  r restart    a add  e edit  d delete    q quit
-```
-
-## Requirements
-
-- Linux. macOS is untested.
-- [localhost](https://www.getlocalhost.app) 0.6.1. Another release works only if it speaks the same protocol, and
-  localhost-tui tells you when it doesn't.
-- Rust 1.90 or later, to build it.
-
 ## Installing
 
-From a copy of this repository:
+You need:
+
+- **Linux on x86_64.** macOS is untested.
+- **[localhost](https://github.com/marcellosso/localhost#install) 0.6.1**, the release this is tested with. Releases from
+  0.5.0 speak the same protocol, so they should work too.
+- **The `localhost` command.** The `.deb` and `.rpm` packages include it. With the AppImage, open the desktop app once and
+  choose **Settings › Agents › Use localhost in a terminal › Add to PATH**.
+
+Then install the latest release in `~/.local/bin`:
 
 ```sh
-cargo install --locked --path .
+curl -fsSL https://raw.githubusercontent.com/jaseeey/localhost-tui/main/install.sh | sh
 ```
 
-Then run `localhost-tui`.
+The [script](install.sh) checks the download against its published checksum and doesn't need `sudo`. You can also download
+the program yourself from the [releases page](https://github.com/jaseeey/localhost-tui/releases).
 
-### Keeping services running
+Start it with:
 
-localhost stops services once nothing that needs them is connected, such as when an agent's session ends. The desktop app
-prevents that while it is open. The keep-alive does the same without a window, as a small background service.
+```sh
+localhost-tui
+```
 
-Press `K` to turn it on or off, or click `keep-alive` at the top of the services. Turning it on starts it now and at every
-login. Turning it off undoes both, so your services stop unless the desktop app or an agent is open. It needs systemd.
+### From source
 
-Turning it on writes `~/.config/systemd/user/localhost-tui.service`, which runs the copy of localhost-tui you pressed `K`
-in. If you move or reinstall the program somewhere else, turn the keep-alive off and on again from there.
+With [Rust](https://rustup.rs) 1.90 or later:
 
-If you are moving from the desktop app, quitting it stops every running service. Turn the keep-alive on, quit the app,
-then start your services again.
+```sh
+cargo install --locked --git https://github.com/jaseeey/localhost-tui
+```
 
-To stop everything, turn the keep-alive off and close any agents.
+### Updating
 
-**Before updating localhost**, turn the keep-alive off. While it is connected, the old daemon keeps running and the new
+Run the install command again. To install a particular release instead, add its version:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/jaseeey/localhost-tui/main/install.sh | sh -s -- v0.1.0
+```
+
+### Uninstalling
+
+Turn the [keep-alive](#keeping-services-running) off, then delete the program and the keep-alive's service file:
+
+```sh
+rm -f ~/.local/bin/localhost-tui ~/.config/systemd/user/localhost-tui.service
+```
+
+Your projects belong to localhost and stay as they are.
+
+## Getting started
+
+Your localhost projects are on the left, the selected project's services on the right, and the selected service's logs
+below. `Tab` moves between the three, and the arrow keys move within them. The buttons along the bottom show the keys for
+where you are.
+
+1. Select a project, press `Tab`, and select a service.
+2. Press `s` to start it, or `S` to start the whole project. `x` and `X` stop them again.
+3. No projects yet? Press `a` to add one, and localhost-tui looks for services in its folder.
+
+Before you close the desktop app, read [Keeping services running](#keeping-services-running).
+
+## Keeping services running
+
+localhost stops a service once nothing that needs it is connected, such as when an agent's session ends. Leaving the
+desktop app open prevents that. The keep-alive does the same without a window, as a small background service. It needs
+systemd.
+
+Press `K` to turn it on or off, or click `keep-alive` at the top of the services.
+
+- **On** starts it now and whenever you log in.
+- **Off** undoes both. Your services then stop unless the desktop app or an agent is open.
+
+**Moving from the desktop app:** quitting the app stops every running service, even with the keep-alive on. Turn the
+keep-alive on, quit the app, then start your services again.
+
+**Updating localhost:** turn the keep-alive off first. While it is connected, the old daemon keeps running and the new
 version may refuse to work with it.
 
-## Keys and mouse
+Turning it on writes `~/.config/systemd/user/localhost-tui.service`, which runs the copy of localhost-tui you pressed `K`
+in. If you move the program, turn the keep-alive off and on again from its new place.
+
+## Keys
 
 | Key | Action |
 |---|---|
-| `Tab`, `Shift+Tab` | Move between panes |
+| `Tab` `Shift+Tab` | Move between projects, services and logs |
 | `↑` `↓` or `k` `j` | Move through a list, or scroll the logs when they have focus |
 | `s` `x` `r` | Start, stop or restart the selected service |
 | `S` `X` | Start or stop the whole project |
-| `a` `e` `d` | Add, edit or delete a project or service, depending on which list has focus |
+| `a` `e` `d` | Add, edit or delete: a project when the projects have focus, otherwise a service |
 | `v` | Edit the project's variables and profiles |
+| `K` | Turn the [keep-alive](#keeping-services-running) on or off |
 | `PgUp` `PgDn` | Scroll the logs |
 | `←` `→` | Scroll long log lines sideways when the logs have focus |
 | `w` | Turn wrapping of long log lines on or off |
-| `K` | Turn the [keep-alive](#keeping-services-running) on or off |
 | `End` | Follow the newest log lines again |
 | `Esc` | Clear the selected log text |
-| `q`, `Ctrl+C` | Quit |
+| `q` `Ctrl+C` | Quit |
 
-The buttons along the bottom are the ones for the pane with focus. Every key works from any pane.
+Every key works wherever the focus is, unless the table says otherwise.
 
-You can also click a project, a service or any button, use the wheel over a list or the logs, and drag or click a scroll
-bar. Hold `Shift` with the wheel to scroll the logs sideways.
+## Mouse
 
-To copy part of a log, drag over it and let go. To select more than fits on screen, hold the mouse above or below the
-logs, or turn the wheel while dragging. The log stays still while text is selected, and new lines wait below until you
-press `End`. A wrapped line is copied as one line.
+- Click a project, a service or a button.
+- Turn the wheel over a list or the logs. Hold `Shift` to scroll the logs sideways.
+- Drag or click a scroll bar.
+
+### Copying from the logs
+
+Drag over the text and let go. To select more than fits on screen, hold the mouse above or below the logs, or turn the
+wheel while dragging. The log stays still while text is selected, and new lines wait below until you press `End`. A wrapped
+line is copied as one line.
 
 Copying uses `wl-copy` on Wayland or `xclip` on X11. Without them, or over SSH, it relies on your terminal supporting
 clipboard access (OSC 52). To use the terminal's own selection instead, hold `Shift` in most terminals.
 
 ## Adding and editing
 
-Forms offer the same options as the desktop app, including what a service starts after. Move with `Tab` or the arrows,
-tick boxes with `Space`, save with `Ctrl+S` and leave with `Esc`. The mouse works too.
+Forms offer the same options as the desktop app, including what a service starts after. Move with `Tab` or the arrows, tick
+boxes with `Space`, save with `Ctrl+S` and leave with `Esc`.
 
 - **Projects:** type a folder and move on. localhost-tui looks in it for services, and you tick the ones to add.
 - **Secrets:** tick "secret" next to a variable to keep its value in your system's secret store. It stays hidden until you
@@ -102,24 +145,43 @@ tick boxes with `Space`, save with `Ctrl+S` and leave with `Esc`. The mouse work
 
 ## What it doesn't do
 
-Use the desktop app to merge or split the services found in a folder, look for services in a project you already have, or
-import and export project files. Projects on other machines aren't shown.
+Use the desktop app to:
 
-## Graphics memory
+- merge or split the services found in a folder
+- look for services in a project you already have
+- import and export project files
+- see projects on other machines
 
-localhost-tui never uses the graphics card, but your terminal might. For the lowest use, choose a terminal that draws on
-the CPU, such as [foot](https://codeberg.org/dnkl/foot).
+## Troubleshooting
+
+**"localhost isn't installed"** means the `localhost` command isn't on your `PATH` or in `~/.local/bin`.
+[Installing](#installing) says where to get it.
+
+**"localhost … is running, but this localhost-tui supports …"** means the two speak different versions of localhost's
+protocol, usually after one of them was updated. [Update localhost-tui](#updating). If that doesn't help, there may be no
+release for your version of localhost yet, so please
+[open an issue](https://github.com/jaseeey/localhost-tui/issues).
+
+**The keep-alive stays on "restarting"** when it can't reach localhost. To see why, run
+`journalctl --user -u localhost-tui`.
+
+**Your terminal still uses the graphics card.** localhost-tui doesn't, but many terminals draw with it. Choose one that
+draws on the CPU, such as [foot](https://codeberg.org/dnkl/foot).
 
 ## Development
 
 ```sh
+cargo run
 cargo test
 cargo clippy --all-targets -- -D warnings
 cargo fmt --check
 ```
 
 The tests run localhost's real daemon code on a temporary folder, and drive the real program in a pseudo-terminal with key
-presses and mouse events. They don't touch your own projects.
+presses and mouse events. They don't touch your own projects. `cargo run` does use them.
+
+To release a version, set it in `Cargo.toml`, run `cargo check` to update `Cargo.lock`, commit both, then push a matching
+tag such as `v0.1.0`. GitHub tests and builds it and drafts a release for you to publish.
 
 ## Licence
 
