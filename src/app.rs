@@ -1,12 +1,16 @@
 use std::collections::HashMap;
 
 use localhost_core::{Id, Project, Service, ServiceStatus};
-use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
+use ratatui::crossterm::event::{
+    KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
+};
+use ratatui::layout::Position;
 
 use crate::log_view::LogView;
 use crate::ui::Regions;
 
 const PAGE_LINES: usize = 10;
+const WHEEL_LINES: usize = 3;
 const SIDEWAYS_COLUMNS: i32 = 8;
 
 /// The part of the screen that receives the navigation keys.
@@ -121,8 +125,8 @@ impl App {
                 self.focus = self.focus.preceding();
                 None
             }
-            KeyCode::Up | KeyCode::Char('k') if self.focus != Pane::Logs => self.move_selection(-1),
-            KeyCode::Down | KeyCode::Char('j') if self.focus != Pane::Logs => self.move_selection(1),
+            KeyCode::Up | KeyCode::Char('k') if self.focus != Pane::Logs => self.move_selection(self.focus, -1),
+            KeyCode::Down | KeyCode::Char('j') if self.focus != Pane::Logs => self.move_selection(self.focus, 1),
             _ => {
                 self.scroll_log(key.code);
                 None
@@ -130,8 +134,63 @@ impl App {
         }
     }
 
-    fn move_selection(&mut self, step: isize) -> Option<Action> {
-        match self.focus {
+    /// Handles a click or a turn of the wheel, on what the last frame drew there.
+    pub fn handle_mouse(&mut self, event: MouseEvent) -> Option<Action> {
+        let position = Position::new(event.column, event.row);
+        match event.kind {
+            MouseEventKind::Down(MouseButton::Left) => self.click(position),
+            MouseEventKind::ScrollUp => self.turn_wheel(position, -1),
+            MouseEventKind::ScrollDown => self.turn_wheel(position, 1),
+            _ => None,
+        }
+    }
+
+    fn click(&mut self, position: Position) -> Option<Action> {
+        let button = self.regions.buttons.iter().find(|(area, _)| area.contains(position)).map(|(_, button)| *button);
+        if self.confirming.is_some() {
+            return self.press(button.filter(|button| matches!(button, Button::Confirm | Button::Cancel))?);
+        }
+        if let Some(button) = button {
+            return self.press(button);
+        }
+        let pane = self.pane_at(position)?;
+        self.focus = pane;
+        match pane {
+            Pane::Projects => {
+                let row = position.y - self.regions.projects.y;
+                self.select_project(self.regions.project_offset + usize::from(row))
+            }
+            Pane::Services => {
+                let row = position.y - self.regions.services.y;
+                self.select_service(self.regions.service_offset + usize::from(row))
+            }
+            Pane::Logs => None,
+        }
+    }
+
+    fn turn_wheel(&mut self, position: Position, direction: isize) -> Option<Action> {
+        if self.confirming.is_some() {
+            return None;
+        }
+        match self.pane_at(position)? {
+            Pane::Logs if direction < 0 => self.log.scroll_up(WHEEL_LINES),
+            Pane::Logs => self.log.scroll_down(WHEEL_LINES),
+            list => return self.move_selection(list, direction),
+        }
+        None
+    }
+
+    fn pane_at(&self, position: Position) -> Option<Pane> {
+        let areas = [
+            (self.regions.projects, Pane::Projects),
+            (self.regions.services, Pane::Services),
+            (self.regions.logs, Pane::Logs),
+        ];
+        areas.into_iter().find(|(area, _)| area.contains(position)).map(|(_, pane)| pane)
+    }
+
+    fn move_selection(&mut self, list: Pane, step: isize) -> Option<Action> {
+        match list {
             Pane::Projects => {
                 let index = self.project_index()?.checked_add_signed(step)?;
                 self.select_project(index)
@@ -310,9 +369,11 @@ impl Pane {
 #[cfg(test)]
 mod tests {
     use localhost_core::{OutputChannel, OutputLine};
+    use ratatui::Terminal;
+    use ratatui::backend::TestBackend;
 
     use super::*;
-    use crate::fixtures;
+    use crate::{fixtures, ui};
 
     fn key(code: KeyCode) -> KeyEvent {
         KeyEvent::new(code, KeyModifiers::NONE)
@@ -565,5 +626,158 @@ mod tests {
 
         assert_eq!(app.select_project(0), None);
         assert_eq!(selected_service_id(&app), Some(api));
+    }
+
+    const SIZE: (u16, u16) = (80, 24);
+
+    fn draw(app: &mut App) -> Terminal<TestBackend> {
+        let mut terminal = Terminal::new(TestBackend::new(SIZE.0, SIZE.1)).unwrap();
+        terminal.draw(|frame| ui::draw(frame, app)).unwrap();
+        terminal
+    }
+
+    /// Draws the App, then sends it `kind` where `text` first appears.
+    fn mouse_on(app: &mut App, text: &str, kind: MouseEventKind) -> Option<Action> {
+        let terminal = draw(app);
+        let buffer = terminal.backend().buffer();
+        let found = (0..SIZE.1).find_map(|row| {
+            let line: String = (0..SIZE.0).map(|column| buffer[(column, row)].symbol()).collect();
+            let start = line.find(text)?;
+            Some((line[..start].chars().count() as u16, row))
+        });
+        let (column, row) = found.unwrap_or_else(|| panic!("{text} is not on screen"));
+        app.handle_mouse(MouseEvent { kind, column, row, modifiers: KeyModifiers::NONE })
+    }
+
+    fn click_on(app: &mut App, text: &str) -> Option<Action> {
+        mouse_on(app, text, MouseEventKind::Down(MouseButton::Left))
+    }
+
+    #[test]
+    fn clicking_a_project_selects_and_focuses_it() {
+        let projects = fixtures::projects();
+        let (blog, site) = (projects[1].id, projects[1].services[0].id);
+        let mut app = App::new(projects, HashMap::new());
+        app.focus = Pane::Logs;
+
+        assert_eq!(click_on(&mut app, "blog"), Some(Action::FollowLogs(Some(site))));
+        assert_eq!(app.selected_project().unwrap().id, blog);
+        assert_eq!(app.focus, Pane::Projects);
+    }
+
+    #[test]
+    fn clicking_a_service_selects_and_focuses_it() {
+        let projects = fixtures::projects();
+        let api = projects[0].services[1].id;
+        let mut app = App::new(projects, HashMap::new());
+
+        assert_eq!(click_on(&mut app, "api"), Some(Action::FollowLogs(Some(api))));
+        assert_eq!(selected_service_id(&app), Some(api));
+        assert_eq!(app.focus, Pane::Services);
+    }
+
+    #[test]
+    fn clicking_the_logs_focuses_them() {
+        let mut app = app_with_log();
+
+        assert_eq!(click_on(&mut app, "99"), None);
+        assert_eq!(app.focus, Pane::Logs);
+    }
+
+    #[test]
+    fn clicking_in_a_scrolled_list_selects_the_row_shown() {
+        let projects = (0..50).map(|index| fixtures::project(&format!("project-{index}"), vec![])).collect();
+        let mut app = App::new(projects, HashMap::new());
+        app.select_project(49);
+
+        click_on(&mut app, "project-46");
+
+        assert_eq!(app.selected_project().unwrap().name, "project-46");
+    }
+
+    #[test]
+    fn clicking_below_the_last_row_keeps_the_selection() {
+        let projects = fixtures::projects();
+        let web = projects[0].services[0].id;
+        let mut app = App::new(projects, HashMap::new());
+        draw(&mut app);
+        let services = app.regions.services;
+        let kind = MouseEventKind::Down(MouseButton::Left);
+        let (column, row) = (services.x, services.bottom() - 1);
+
+        assert_eq!(app.handle_mouse(MouseEvent { kind, column, row, modifiers: KeyModifiers::NONE }), None);
+        assert_eq!(selected_service_id(&app), Some(web));
+    }
+
+    #[test]
+    fn every_footer_button_does_what_its_key_does() {
+        let projects = fixtures::projects();
+        let labels = ["s start", "x stop", "r restart", "S start all", "X stop all", "q quit"];
+        for label in labels {
+            let mut clicked = App::new(projects.clone(), HashMap::new());
+            let mut typed = App::new(projects.clone(), HashMap::new());
+
+            let expected = typed.handle_key(key(KeyCode::Char(label.chars().next().unwrap())));
+
+            assert_eq!(click_on(&mut clicked, label), expected, "{label}");
+            assert_eq!(clicked.confirming, typed.confirming, "{label}");
+        }
+    }
+
+    #[test]
+    fn the_confirmation_can_be_clicked() {
+        let projects = fixtures::projects();
+        let shop = projects[0].id;
+        let mut app = App::new(projects, HashMap::new());
+
+        app.press(Button::StopAll);
+        assert_eq!(click_on(&mut app, "n No"), None);
+        assert_eq!(app.confirming, None);
+
+        app.press(Button::StopAll);
+        assert_eq!(click_on(&mut app, "y Yes"), Some(Action::StopAll(shop)));
+    }
+
+    #[test]
+    fn clicks_behind_the_confirmation_do_nothing() {
+        let projects = fixtures::projects();
+        let shop = projects[0].id;
+        let mut app = App::new(projects, HashMap::new());
+        app.press(Button::StopAll);
+
+        assert_eq!(click_on(&mut app, "blog"), None);
+        assert_eq!(click_on(&mut app, "q quit"), None);
+        assert_eq!(app.selected_project().unwrap().id, shop);
+        assert_eq!(app.confirming, Some(shop));
+    }
+
+    #[test]
+    fn the_wheel_acts_on_the_pane_under_the_pointer() {
+        let projects = fixtures::projects();
+        let api = projects[0].services[1].id;
+        let mut app = app_with_log();
+        app.set_projects(projects);
+
+        mouse_on(&mut app, "web", MouseEventKind::ScrollDown);
+        assert_eq!(selected_service_id(&app), Some(api));
+
+        mouse_on(&mut app, "99", MouseEventKind::ScrollUp);
+        assert_eq!(top_line(&mut app), "94");
+        assert_eq!(app.focus, Pane::Projects);
+    }
+
+    #[test]
+    fn clicks_are_harmless_without_projects() {
+        let mut app = App::new(vec![], HashMap::new());
+        draw(&mut app);
+        let quit = app.regions.buttons.iter().find(|(_, button)| *button == Button::Quit).unwrap().0;
+        for row in 0..SIZE.1 {
+            for column in 0..SIZE.0 {
+                let kind = MouseEventKind::Down(MouseButton::Left);
+                let action = app.handle_mouse(MouseEvent { kind, column, row, modifiers: KeyModifiers::NONE });
+                let expected = quit.contains(Position::new(column, row)).then_some(Action::Quit);
+                assert_eq!(action, expected, "at {column}, {row}");
+            }
+        }
     }
 }
