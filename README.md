@@ -70,6 +70,7 @@ version may refuse to work with it.
 | `v` | Edit the project's variables and profiles |
 | `PgUp` `PgDn` | Scroll the logs |
 | `←` `→` | Scroll long log lines sideways when the logs have focus |
+| `w` | Turn wrapping of long log lines on or off |
 | `End` | Follow the newest log lines again |
 | `Esc` | Clear the selected log text |
 | `q`, `Ctrl+C` | Quit |
@@ -77,11 +78,11 @@ version may refuse to work with it.
 The buttons along the bottom are the ones for the pane with focus. Every key works from any pane.
 
 You can also click a project, a service or any button, use the wheel over a list or the logs, and drag or click a scroll
-bar.
+bar. Hold `Shift` with the wheel to scroll the logs sideways.
 
 To copy part of a log, drag over it and let go. To select more than fits on screen, hold the mouse above or below the
 logs, or turn the wheel while dragging. The log stays still while text is selected, and new lines wait below until you
-press `End`.
+press `End`. A wrapped line is copied as one line.
 
 Copying uses `wl-copy` on Wayland or `xclip` on X11. Without them, or over SSH, it relies on your terminal supporting
 clipboard access (OSC 52). To use the terminal's own selection instead, hold `Shift` in most terminals.

@@ -15,6 +15,8 @@ const SERVICE_BUTTONS: &[(&str, Button)] =
     &[("s start", Button::Start), ("x stop", Button::Stop), ("r restart", Button::Restart)];
 const PROJECT_BUTTONS: &[(&str, Button)] =
     &[("S start all", Button::StartAll), ("X stop all", Button::StopAll), ("v variables", Button::Environment)];
+const WRAP_BUTTONS: &[(&str, Button)] = &[("w wrap", Button::ToggleWrapping)];
+const UNWRAP_BUTTONS: &[(&str, Button)] = &[("w unwrap", Button::ToggleWrapping)];
 const EDIT_BUTTONS: &[(&str, Button)] =
     &[("a add", Button::Add), ("e edit", Button::Edit), ("d delete", Button::Delete)];
 const QUIT_BUTTONS: &[(&str, Button)] = &[("q quit", Button::Quit)];
@@ -52,7 +54,7 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
         draw_editor(frame, app, area);
         return;
     }
-    let buttons = place_buttons(app.focus, area.width);
+    let buttons = place_buttons(app, area.width);
     let footer_height = buttons.last().map_or(0, |(button, _, _)| button.bottom());
     let problem = app.message.as_ref().map(|message| Line::from(message.replace('\n', " ")).red());
     let problem_height = problem.as_ref().map_or(0, |line| text_height(line, area.width).min(NOTICE_LINE_LIMIT));
@@ -88,11 +90,16 @@ fn list_height(app: &App, height: u16) -> u16 {
 }
 
 /// Lays out the buttons for the focused pane from row 0, on as many rows as `width` needs.
-fn place_buttons(focus: Pane, width: u16) -> Vec<(Rect, &'static str, Button)> {
-    let pane_buttons = if focus == Pane::Projects { PROJECT_BUTTONS } else { SERVICE_BUTTONS };
+fn place_buttons(app: &App, width: u16) -> Vec<(Rect, &'static str, Button)> {
+    let wrap_buttons = if app.log.is_wrapping() { UNWRAP_BUTTONS } else { WRAP_BUTTONS };
+    let groups = match app.focus {
+        Pane::Projects => vec![PROJECT_BUTTONS, EDIT_BUTTONS, QUIT_BUTTONS],
+        Pane::Services => vec![SERVICE_BUTTONS, EDIT_BUTTONS, QUIT_BUTTONS],
+        Pane::Logs => vec![SERVICE_BUTTONS, wrap_buttons, EDIT_BUTTONS, QUIT_BUTTONS],
+    };
     let (mut x, mut y) = (0, 0);
     let mut placed = Vec::new();
-    for group in [pane_buttons, EDIT_BUTTONS, QUIT_BUTTONS] {
+    for group in groups {
         for (label, button) in group {
             let length = label.len() as u16;
             if x + length > width {
@@ -190,7 +197,7 @@ fn draw_list(
     let table = table.block(block).row_highlight_style(highlight).highlight_symbol("› ");
     let mut state = TableState::new().with_offset(offset).with_selected(selected);
     frame.render_stateful_widget(table, area, &mut state);
-    draw_scroll_bar(frame, app, Scrolled::Pane(pane), area, inner, row_count, state.offset());
+    draw_scroll_bar(frame, app, Scrolled::Pane(pane), right_border(area, inner), row_count, state.offset());
     (inner, state.offset())
 }
 
@@ -200,31 +207,31 @@ fn draw_logs(frame: &mut Frame, app: &mut App, area: Rect) {
     if !app.log.is_following() {
         block = block.title(Line::from(" paused, End for latest ").yellow().right_aligned());
     }
-    if let Some(notice) = &app.notice {
-        block = block.title_bottom(Line::from(format!(" {notice} ")).green().right_aligned());
-    }
     let inner = block.inner(area);
+    app.log.fit(inner.width.into());
     let lines = app.log.visible(inner.height.into());
     frame.render_widget(Paragraph::new(lines).scroll((0, app.log.column())).block(block), area);
-    let (line_count, top) = (app.log.line_count(), app.log.top());
-    draw_scroll_bar(frame, app, Scrolled::Pane(Pane::Logs), area, inner, line_count, top);
+    let (row_count, top) = (app.log.row_count(), app.log.top());
+    draw_scroll_bar(frame, app, Scrolled::Pane(Pane::Logs), right_border(area, inner), row_count, top);
+    let bottom_border = Rect { y: area.bottom() - 1, height: 1, ..inner };
+    let (widest, column) = (app.log.widest(), app.log.column().into());
+    draw_scroll_bar(frame, app, Scrolled::LogColumns, bottom_border, widest, column);
+    if let Some(notice) = &app.notice {
+        let notice = Span::raw(format!(" {notice} ")).green();
+        frame.render_widget(Line::from(notice).right_aligned(), bottom_border);
+    }
     app.regions.logs = inner;
 }
 
-/// Draws a scroll bar on the right border of `area`, beside its scrolled `content`, if not every line fits, and records
-/// where it is.
-pub fn draw_scroll_bar(
-    frame: &mut Frame,
-    app: &mut App,
-    scrolled: Scrolled,
-    area: Rect,
-    content: Rect,
-    line_count: usize,
-    top: usize,
-) {
-    let border = Rect { x: area.right() - 1, width: 1, ..content };
-    let Some(scroll_bar) = ScrollBar::new(scrolled, border, line_count, top) else { return };
-    let has_focus = scrolled == Scrolled::Form || scrolled == Scrolled::Pane(app.focus);
+/// The part of the right border of `area` beside its `content`, where its scroll bar goes.
+pub fn right_border(area: Rect, content: Rect) -> Rect {
+    Rect { x: area.right() - 1, width: 1, ..content }
+}
+
+/// Draws a scroll bar along `area`, if not everything fits, and records where it is.
+pub fn draw_scroll_bar(frame: &mut Frame, app: &mut App, scrolled: Scrolled, area: Rect, count: usize, first: usize) {
+    let Some(scroll_bar) = ScrollBar::new(scrolled, area, count, first) else { return };
+    let has_focus = scrolled.pane().is_none_or(|pane| pane == app.focus);
     scroll_bar.draw(frame, if has_focus { Color::Cyan } else { Color::Gray }.into());
     app.regions.scroll_bars.push(scroll_bar);
 }
@@ -408,6 +415,29 @@ mod tests {
         assert_eq!(log_scroll_bar(&mut app), [height - 1]);
         app.log.scroll_up(usize::MAX);
         assert_eq!(log_scroll_bar(&mut app), [0]);
+    }
+
+    #[test]
+    fn the_log_has_a_sideways_scroll_bar_until_its_lines_are_wrapped() {
+        let mut app = app();
+        app.log.append(&[OutputLine::new(OutputChannel::Stdout, format!("{}end", "x".repeat(100)))]);
+        let unwrapped = screen(&mut app, 80, 24);
+        assert!(unwrapped.contains('▄') && !unwrapped.contains("end"), "{unwrapped}");
+
+        app.press(Button::ToggleWrapping);
+
+        let wrapped = screen(&mut app, 80, 24);
+        assert!(!wrapped.contains('▄') && wrapped.contains("end"), "{wrapped}");
+    }
+
+    #[test]
+    fn a_notice_shows_over_the_sideways_scroll_bar() {
+        let mut app = app();
+        app.log.append(&[OutputLine::new(OutputChannel::Stdout, "x".repeat(100))]);
+        app.log.scroll_sideways(99);
+        app.notice = Some("Saved web".into());
+
+        assert!(screen(&mut app, 80, 24).contains(" Saved web "));
     }
 
     #[test]

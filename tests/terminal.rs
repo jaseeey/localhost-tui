@@ -322,6 +322,32 @@ fn the_log_scroll_bar_is_dragged_by_mouse() {
 }
 
 #[test]
+fn long_log_lines_scroll_sideways_and_wrap() {
+    let daemon = Daemon::start();
+    let command = "printf 'start %0150d finish\\n' 0; sleep 1000";
+    daemon.add_project("shop", &[("web", command)]);
+    let mut screen = Screen::open(&daemon);
+    screen.send("s");
+    screen.wait_for("start 000");
+    assert!(!screen.text().contains("finish"));
+
+    let (column, row) = screen.position_of("▄");
+    screen.send(&format!("\x1b[<0;{column};{row}M"));
+    screen.move_held_mouse(100, row);
+    screen.release_mouse();
+    screen.wait_for("finish");
+    assert!(!screen.text().contains("start 000"));
+
+    screen.click("w wrap");
+    screen.wait_for("w unwrap");
+    screen.wait_for("start 000");
+    screen.wait_for("finish");
+    screen.send("w");
+    screen.wait_for("w wrap");
+    screen.wait_until("one row", |text| !text.contains("finish"));
+}
+
+#[test]
 fn holding_the_mouse_above_the_log_selects_lines_that_were_out_of_sight() {
     let daemon = counting_shop();
     let copied = fake_wl_copy(&daemon);

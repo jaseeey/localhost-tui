@@ -7,7 +7,7 @@ use ratatui::widgets::{Block, BorderType, Padding, Paragraph, Wrap};
 use crate::app::{App, Button};
 use crate::editor::{Cell, CellId, Control, Editor, Row};
 use crate::scroll_bar::Scrolled;
-use crate::ui::{draw_button, draw_question, draw_scroll_bar, text_height};
+use crate::ui::{draw_button, draw_question, draw_scroll_bar, right_border, text_height};
 
 const LABEL_WIDTH: u16 = 13;
 /// Shorter terminals need every row for the fields.
@@ -85,7 +85,7 @@ fn draw_fields(
         let is_first = rows.iter().filter(|row| row.line < line).all(|row| !matches!(row.content, Content::Cells(..)));
         scroll = if is_first { 0 } else { scroll.clamp((line + 1).saturating_sub(height), line) };
     }
-    draw_scroll_bar(frame, app, Scrolled::Form, form_area, area, line_count, scroll);
+    draw_scroll_bar(frame, app, Scrolled::Form, right_border(form_area, area), line_count, scroll);
     let has_cursor = !editor.is_saving && !editor.is_discarding;
     let mut cells = Vec::new();
     for row in rows {

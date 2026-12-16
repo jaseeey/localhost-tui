@@ -64,6 +64,7 @@ pub enum Button {
     Edit,
     Delete,
     Environment,
+    ToggleWrapping,
     Save,
     CloseEditor,
     Quit,
@@ -86,8 +87,8 @@ pub struct App {
     pub regions: Regions,
     /// Where the mouse is while its button, pressed on the log, is held.
     dragging: Option<Position>,
-    /// The scroll bar being dragged as it was when pressed, and the row it was pressed at.
-    scrolling: Option<(ScrollBar, u16)>,
+    /// The scroll bar being dragged as it was when pressed, and where it was pressed.
+    scrolling: Option<(ScrollBar, Position)>,
     projects: Vec<Project>,
     statuses: HashMap<Id, ServiceStatus>,
     selected_project_id: Option<Id>,
@@ -200,7 +201,7 @@ impl App {
         let position = Position::new(event.column, event.row);
         match event.kind {
             MouseEventKind::Down(MouseButton::Left) => self.click(position),
-            MouseEventKind::Drag(MouseButton::Left) if self.scrolling.is_some() => self.drag_scroll_bar(position.y),
+            MouseEventKind::Drag(MouseButton::Left) if self.scrolling.is_some() => self.drag_scroll_bar(position),
             MouseEventKind::Drag(MouseButton::Left) => {
                 *self.dragging.as_mut()? = position;
                 self.extend_selection();
@@ -210,6 +211,14 @@ impl App {
                 self.scrolling = None;
                 self.dragging.take()?;
                 self.log.selected_text().map(|_| Action::CopySelection)
+            }
+            MouseEventKind::ScrollLeft => self.turn_wheel_sideways(position, -1),
+            MouseEventKind::ScrollRight => self.turn_wheel_sideways(position, 1),
+            MouseEventKind::ScrollUp if event.modifiers.contains(KeyModifiers::SHIFT) => {
+                self.turn_wheel_sideways(position, -1)
+            }
+            MouseEventKind::ScrollDown if event.modifiers.contains(KeyModifiers::SHIFT) => {
+                self.turn_wheel_sideways(position, 1)
             }
             MouseEventKind::ScrollUp => self.turn_wheel(position, -1),
             MouseEventKind::ScrollDown => self.turn_wheel(position, 1),
@@ -229,7 +238,7 @@ impl App {
             return self.press(button);
         }
         if let Some(scroll_bar) = self.regions.scroll_bars.iter().find(|bar| bar.area.contains(position)) {
-            return self.press_scroll_bar(*scroll_bar, position.y);
+            return self.press_scroll_bar(*scroll_bar, position);
         }
         if let Some(editor) = &mut self.editor {
             let (area, id) = *self.regions.cells.iter().find(|(area, _)| area.contains(position))?;
@@ -255,33 +264,34 @@ impl App {
         }
     }
 
-    fn press_scroll_bar(&mut self, mut scroll_bar: ScrollBar, row: u16) -> Option<Action> {
-        if let Scrolled::Pane(pane) = scroll_bar.scrolled {
+    fn press_scroll_bar(&mut self, mut scroll_bar: ScrollBar, position: Position) -> Option<Action> {
+        if let Some(pane) = scroll_bar.scrolled.pane() {
             self.focus = pane;
         }
-        scroll_bar.top = scroll_bar.top_when_pressed(row);
-        self.scrolling = Some((scroll_bar, row));
-        self.scroll_to(scroll_bar, scroll_bar.top)
+        scroll_bar.first = scroll_bar.first_when_pressed(position);
+        self.scrolling = Some((scroll_bar, position));
+        self.scroll_to(scroll_bar, scroll_bar.first)
     }
 
-    fn drag_scroll_bar(&mut self, row: u16) -> Option<Action> {
-        let (scroll_bar, pressed_row) = self.scrolling?;
-        self.scroll_to(scroll_bar, scroll_bar.top_when_dragged(pressed_row, row))
+    fn drag_scroll_bar(&mut self, position: Position) -> Option<Action> {
+        let (scroll_bar, pressed_at) = self.scrolling?;
+        self.scroll_to(scroll_bar, scroll_bar.first_when_dragged(pressed_at, position))
     }
 
-    /// Scrolls to a line. A list moves its selection as little as it takes to keep it in view.
-    fn scroll_to(&mut self, scroll_bar: ScrollBar, top: usize) -> Option<Action> {
-        let last = top + usize::from(scroll_bar.area.height) - 1;
+    /// Scrolls to a line or column. A list moves its selection as little as it takes to keep it in view.
+    fn scroll_to(&mut self, scroll_bar: ScrollBar, first: usize) -> Option<Action> {
+        let last = first + scroll_bar.length() - 1;
         match scroll_bar.scrolled {
-            Scrolled::Form => self.editor.as_mut()?.scroll = top,
-            Scrolled::Pane(Pane::Logs) => self.log.scroll_to(top),
+            Scrolled::Form => self.editor.as_mut()?.scroll = first,
+            Scrolled::LogColumns => self.log.scroll_to_column(first),
+            Scrolled::Pane(Pane::Logs) => self.log.scroll_to(first),
             Scrolled::Pane(Pane::Projects) => {
-                self.regions.project_offset = top;
-                return self.select_project(self.project_index()?.clamp(top, last));
+                self.regions.project_offset = first;
+                return self.select_project(self.project_index()?.clamp(first, last));
             }
             Scrolled::Pane(Pane::Services) => {
-                self.regions.service_offset = top;
-                return self.select_service(self.service_index()?.clamp(top, last));
+                self.regions.service_offset = first;
+                return self.select_service(self.service_index()?.clamp(first, last));
             }
         }
         None
@@ -337,6 +347,17 @@ impl App {
         match self.pane_at(position)? {
             Pane::Logs => self.scroll_log_by(WHEEL_LINES, direction),
             list => return self.move_selection(list, direction),
+        }
+        None
+    }
+
+    fn turn_wheel_sideways(&mut self, position: Position, direction: i32) -> Option<Action> {
+        let is_covered = self.confirming.is_some() || self.editor.is_some();
+        if !is_covered && self.pane_at(position) == Some(Pane::Logs) {
+            self.log.scroll_sideways(direction * SIDEWAYS_COLUMNS);
+            if self.log.is_selecting() {
+                self.extend_selection();
+            }
         }
         None
     }
@@ -420,6 +441,10 @@ impl App {
                 None
             }
             Button::Environment => self.open(Editor::environment(self.selected_project()?)),
+            Button::ToggleWrapping => {
+                self.log.toggle_wrapping();
+                None
+            }
             Button::Save => self.editor.as_mut()?.save(),
             Button::CloseEditor => {
                 let action = self.editor.as_mut()?.cancel();
@@ -554,6 +579,7 @@ fn key_button(key: KeyEvent) -> Option<Button> {
         KeyCode::Char('e') => Some(Button::Edit),
         KeyCode::Char('d') => Some(Button::Delete),
         KeyCode::Char('v') => Some(Button::Environment),
+        KeyCode::Char('w') => Some(Button::ToggleWrapping),
         _ => None,
     }
 }
@@ -941,7 +967,8 @@ mod tests {
         let project_labels = ["S start all", "X stop all", "v variables", "a add", "e edit", "d delete", "q quit"];
         let service_labels = ["s start", "x stop", "r restart", "a add", "e edit", "d delete", "q quit"];
         let labels = project_labels.map(|label| (Pane::Projects, label)).into_iter();
-        for (pane, label) in labels.chain(service_labels.map(|label| (Pane::Services, label))) {
+        let labels = labels.chain(service_labels.map(|label| (Pane::Services, label)));
+        for (pane, label) in labels.chain([(Pane::Logs, "w wrap")]) {
             let mut clicked = App::new(projects.clone(), HashMap::new());
             let mut typed = App::new(projects.clone(), HashMap::new());
             (clicked.focus, typed.focus) = (pane, pane);
@@ -951,6 +978,7 @@ mod tests {
             assert_eq!(click_on(&mut clicked, label), expected, "{label}");
             assert_eq!(clicked.confirming, typed.confirming, "{label}");
             assert_eq!(clicked.editor.is_some(), typed.editor.is_some(), "{label}");
+            assert_eq!(clicked.log.is_wrapping(), typed.log.is_wrapping(), "{label}");
         }
     }
 
@@ -1056,6 +1084,28 @@ mod tests {
 
         drag_scroll_bar(&mut app, Scrolled::Pane(Pane::Logs), true);
         assert!(app.log.is_following());
+    }
+
+    #[test]
+    fn the_log_scrolls_sideways_by_its_scroll_bar_and_the_wheel() {
+        let mut app = App::new(fixtures::projects(), HashMap::new());
+        app.log.append(&[OutputLine::new(OutputChannel::Stdout, "x".repeat(200))]);
+        draw(&mut app);
+        let logs = app.regions.logs;
+        let last_column = 200 - logs.width;
+
+        mouse_at(&mut app, MouseEventKind::Down(MouseButton::Left), logs.x, logs.bottom());
+        mouse_at(&mut app, DRAG, logs.right(), logs.y);
+        assert_eq!((app.log.column(), app.focus), (last_column, Pane::Logs));
+        mouse_at(&mut app, RELEASE, logs.right(), logs.y);
+
+        mouse_at(&mut app, MouseEventKind::ScrollLeft, logs.x, logs.y);
+        assert_eq!(app.log.column(), last_column - 8);
+        let (kind, modifiers) = (MouseEventKind::ScrollUp, KeyModifiers::SHIFT);
+        app.handle_mouse(MouseEvent { kind, column: logs.x, row: logs.y, modifiers });
+        assert_eq!(app.log.column(), last_column - 16);
+        mouse_at(&mut app, MouseEventKind::ScrollRight, logs.x, logs.y);
+        assert_eq!(app.log.column(), last_column - 8);
     }
 
     #[test]
