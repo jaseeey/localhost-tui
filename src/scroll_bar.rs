@@ -6,8 +6,8 @@ use ratatui::widgets::Paragraph;
 
 use crate::app::Pane;
 
-/// A cell and a half wide, as cells are about twice as tall as wide and a horizontal bar is one cell tall.
-const VERTICAL_THUMB: &str = "▐█";
+/// Two cells wide, as cells are about twice as tall as wide and a horizontal bar is one cell tall.
+const VERTICAL_THUMB: &str = "██";
 
 /// What a scroll bar scrolls.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
