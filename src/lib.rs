@@ -3,5 +3,8 @@
 
 pub mod app;
 pub mod connection;
+#[cfg(test)]
+mod fixtures;
 pub mod keep_alive;
 pub mod log_view;
+pub mod ui;

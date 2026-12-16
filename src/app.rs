@@ -4,6 +4,7 @@ use localhost_core::{Id, Project, Service, ServiceStatus};
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 
 use crate::log_view::LogView;
+use crate::ui::Regions;
 
 const PAGE_LINES: usize = 10;
 const SIDEWAYS_COLUMNS: i32 = 8;
@@ -48,6 +49,8 @@ pub struct App {
     pub is_keep_alive_on: bool,
     pub confirming: Option<Id>,
     pub log: LogView,
+    /// Where the last frame drew what can be clicked.
+    pub regions: Regions,
     projects: Vec<Project>,
     statuses: HashMap<Id, ServiceStatus>,
     selected_project_id: Option<Id>,
@@ -65,6 +68,7 @@ impl App {
             is_keep_alive_on: false,
             confirming: None,
             log: LogView::default(),
+            regions: Regions::default(),
             projects,
             statuses,
             selected_project_id,
@@ -153,7 +157,7 @@ impl App {
         }
     }
 
-    fn select_project(&mut self, index: usize) -> Option<Action> {
+    pub(crate) fn select_project(&mut self, index: usize) -> Option<Action> {
         let project = self.projects.get(index)?;
         if self.selected_project_id == Some(project.id) {
             return None;
@@ -163,7 +167,7 @@ impl App {
         self.change_service(service_id)
     }
 
-    fn select_service(&mut self, index: usize) -> Option<Action> {
+    pub(crate) fn select_service(&mut self, index: usize) -> Option<Action> {
         let service_id = self.selected_project()?.services.get(index)?.id;
         self.change_service(Some(service_id))
     }
@@ -221,11 +225,15 @@ impl App {
         self.statuses.insert(status.service_id, status);
     }
 
-    fn project_index(&self) -> Option<usize> {
+    pub fn projects(&self) -> &[Project] {
+        &self.projects
+    }
+
+    pub fn project_index(&self) -> Option<usize> {
         self.projects.iter().position(|project| Some(project.id) == self.selected_project_id)
     }
 
-    fn service_index(&self) -> Option<usize> {
+    pub fn service_index(&self) -> Option<usize> {
         self.selected_project()?.services.iter().position(|service| Some(service.id) == self.selected_service_id)
     }
 
@@ -301,39 +309,10 @@ impl Pane {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::Arc;
-
-    use localhost_core::{Key, MemorySecretStore, NewService, Origin, OutputChannel, OutputLine, ProjectLibrary};
+    use localhost_core::{OutputChannel, OutputLine};
 
     use super::*;
-
-    fn fixture() -> Vec<Project> {
-        let library = ProjectLibrary::mirror(Arc::new(MemorySecretStore::new()));
-        let path = std::env::temp_dir().to_string_lossy().into_owned();
-        let shop = library
-            .add_project(
-                "Shop",
-                Key::new("shop").unwrap(),
-                &path,
-                vec![
-                    NewService::new("Web", Key::new("web").unwrap(), "npm start"),
-                    NewService::new("API", Key::new("api").unwrap(), "cargo run"),
-                ],
-                Origin::MainWindow,
-            )
-            .unwrap();
-        let blog = library
-            .add_project(
-                "Blog",
-                Key::new("blog").unwrap(),
-                &path,
-                vec![NewService::new("Site", Key::new("site").unwrap(), "npm start")],
-                Origin::MainWindow,
-            )
-            .unwrap();
-
-        vec![shop, blog]
-    }
+    use crate::fixtures;
 
     fn key(code: KeyCode) -> KeyEvent {
         KeyEvent::new(code, KeyModifiers::NONE)
@@ -349,7 +328,7 @@ mod tests {
 
     #[test]
     fn starts_on_the_first_project_and_service() {
-        let projects = fixture();
+        let projects = fixtures::projects();
         let app = App::new(projects.clone(), HashMap::new());
 
         assert_eq!(app.focus, Pane::Projects);
@@ -359,7 +338,7 @@ mod tests {
 
     #[test]
     fn arrows_and_j_k_move_within_the_focused_list() {
-        let projects = fixture();
+        let projects = fixtures::projects();
         let web = projects[0].services[0].id;
         let api = projects[0].services[1].id;
         let mut app = App::new(projects, HashMap::new());
@@ -377,7 +356,7 @@ mod tests {
 
     #[test]
     fn moving_stops_at_the_ends() {
-        let projects = fixture();
+        let projects = fixtures::projects();
         let web = projects[0].services[0].id;
         let api = projects[0].services[1].id;
         let mut app = App::new(projects, HashMap::new());
@@ -392,7 +371,7 @@ mod tests {
 
     #[test]
     fn choosing_a_project_selects_its_first_service() {
-        let projects = fixture();
+        let projects = fixtures::projects();
         let site = projects[1].services[0].id;
         let mut app = App::new(projects, HashMap::new());
 
@@ -401,7 +380,7 @@ mod tests {
 
     #[test]
     fn tab_and_back_tab_cycle_the_panes() {
-        let mut app = App::new(fixture(), HashMap::new());
+        let mut app = App::new(fixtures::projects(), HashMap::new());
 
         app.handle_key(key(KeyCode::Tab));
         assert_eq!(app.focus, Pane::Services);
@@ -419,7 +398,7 @@ mod tests {
 
     #[test]
     fn service_keys_act_on_the_selected_service() {
-        let projects = fixture();
+        let projects = fixtures::projects();
         let web = projects[0].services[0].id;
         let mut app = App::new(projects, HashMap::new());
 
@@ -430,7 +409,7 @@ mod tests {
 
     #[test]
     fn starting_a_project_needs_no_confirmation() {
-        let projects = fixture();
+        let projects = fixtures::projects();
         let shop = projects[0].id;
         let mut app = App::new(projects, HashMap::new());
 
@@ -439,7 +418,7 @@ mod tests {
 
     #[test]
     fn stopping_a_project_asks_first() {
-        let projects = fixture();
+        let projects = fixtures::projects();
         let shop = projects[0].id;
         let mut app = App::new(projects, HashMap::new());
 
@@ -455,7 +434,7 @@ mod tests {
     #[test]
     fn any_other_key_cancels_the_confirmation() {
         for code in [KeyCode::Char('n'), KeyCode::Esc, KeyCode::Char('q')] {
-            let mut app = App::new(fixture(), HashMap::new());
+            let mut app = App::new(fixtures::projects(), HashMap::new());
             app.handle_key(key(KeyCode::Char('X')));
 
             assert_eq!(app.handle_key(key(code)), None);
@@ -465,7 +444,7 @@ mod tests {
 
     #[test]
     fn q_and_ctrl_c_quit() {
-        let mut app = App::new(fixture(), HashMap::new());
+        let mut app = App::new(fixtures::projects(), HashMap::new());
 
         assert_eq!(app.handle_key(key(KeyCode::Char('q'))), Some(Action::Quit));
         assert_eq!(app.handle_key(ctrl(KeyCode::Char('c'))), Some(Action::Quit));
@@ -475,7 +454,7 @@ mod tests {
 
     #[test]
     fn key_releases_are_ignored() {
-        let mut app = App::new(fixture(), HashMap::new());
+        let mut app = App::new(fixtures::projects(), HashMap::new());
         let mut release = key(KeyCode::Char('s'));
         release.kind = KeyEventKind::Release;
 
@@ -504,7 +483,7 @@ mod tests {
 
     #[test]
     fn selection_follows_its_service_when_projects_change() {
-        let projects = fixture();
+        let projects = fixtures::projects();
         let api = projects[0].services[1].id;
         let mut changed = projects.clone();
         let mut worker = changed[0].services[0].clone();
@@ -520,7 +499,7 @@ mod tests {
 
     #[test]
     fn selection_moves_when_its_service_is_removed() {
-        let projects = fixture();
+        let projects = fixtures::projects();
         let web = projects[0].services[0].id;
         let mut changed = projects.clone();
         changed[0].services.remove(1);
@@ -536,7 +515,7 @@ mod tests {
     fn app_with_log() -> App {
         let lines: Vec<OutputLine> =
             (0..100).map(|index| OutputLine::new(OutputChannel::Stdout, index.to_string())).collect();
-        let mut app = App::new(fixture(), HashMap::new());
+        let mut app = App::new(fixtures::projects(), HashMap::new());
         app.log.replace(&lines);
         app
     }
@@ -563,7 +542,7 @@ mod tests {
 
     #[test]
     fn arrows_scroll_the_focused_log() {
-        let projects = fixture();
+        let projects = fixtures::projects();
         let web = projects[0].services[0].id;
         let mut app = app_with_log();
         app.set_projects(projects);
@@ -579,7 +558,7 @@ mod tests {
 
     #[test]
     fn choosing_the_selected_project_again_keeps_its_service() {
-        let projects = fixture();
+        let projects = fixtures::projects();
         let api = projects[0].services[1].id;
         let mut app = App::new(projects, HashMap::new());
         app.select_service(1);
