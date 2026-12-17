@@ -111,6 +111,19 @@ fn says_when_there_is_no_release_to_download() {
 }
 
 #[test]
+fn names_a_tool_that_is_missing() {
+    let machine = Machine::new("x86_64");
+    machine.run("ln -s \"$(command -v tar)\" \"$HOME/bin/tar\"");
+
+    let script = format!("PATH=\"$HOME/bin\" /bin/sh '{}/install.sh'", env!("CARGO_MANIFEST_DIR"));
+    let output = machine.run(&script);
+
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("needs sha256sum"), "{output:?}");
+    assert_eq!(machine.addresses(), "");
+}
+
+#[test]
 fn refuses_a_processor_without_a_download() {
     let machine = Machine::new("aarch64");
 

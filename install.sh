@@ -7,6 +7,9 @@ main() {
     folder=$HOME/.local/bin
     [ "$(uname -s)" = Linux ] || fail "there are only downloads for Linux. Build it from source instead."
     [ "$(uname -m)" = x86_64 ] || fail "there is no download for $(uname -m). Build it from source instead."
+    for tool in curl tar sha256sum; do
+        command -v "$tool" >/dev/null || fail "it needs $tool, which isn't installed."
+    done
     archive=localhost-tui-x86_64-linux.tar.gz
     if [ $# -gt 0 ]; then
         downloads=$releases/download/$1
