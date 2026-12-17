@@ -150,8 +150,12 @@ impl TextInput {
     /// Scrolls no further than it takes to show the cursor.
     fn first_visible_char(&self, chars: &[char], width: usize, is_focused: bool) -> usize {
         let mut first = if is_focused { self.first.get().min(self.cursor) } else { 0 };
-        while is_focused && first < self.cursor && Self::columns_between(&chars[first..self.cursor]) >= width {
-            first += 1;
+        if is_focused {
+            let mut columns = Self::columns_between(&chars[first..self.cursor]);
+            while first < self.cursor && columns >= width {
+                columns -= Self::column_width(chars[first]);
+                first += 1;
+            }
         }
         self.first.set(first);
         first
