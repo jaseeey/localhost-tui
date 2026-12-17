@@ -94,9 +94,12 @@ fn describe_status(state: &str) -> KeepAlive {
 }
 
 async fn turn_on(program: &Result<PathBuf, String>) -> Result<(), String> {
-    let program = program.as_ref()?;
+    let program = program.clone()?;
     let path = unit_path().ok_or("there is no home folder.")?;
-    install(&path, program).map_err(|err| format!("{}: {err}", path.display()))?;
+    let installing = tokio::task::spawn_blocking(move || {
+        install(&path, &program).map_err(|err| format!("{}: {err}", path.display()))
+    });
+    installing.await.map_err(|err| err.to_string())??;
     systemctl(&["daemon-reload"]).await?;
     systemctl(&["enable", "--now", UNIT_NAME]).await
 }
