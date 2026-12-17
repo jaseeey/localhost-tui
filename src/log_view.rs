@@ -281,7 +281,7 @@ fn graphemes_with_selection<'a>(
 }
 
 /// Converts one line of Service output into styled text, dimming what localhost itself wrote.
-pub fn styled(line: &OutputLine) -> Line<'static> {
+fn styled(line: &OutputLine) -> Line<'static> {
     let is_dimmed = line.channel == OutputChannel::Localhost;
     let spans: Vec<Span<'static>> = Ansi::parse(&line.text)
         .spans

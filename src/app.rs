@@ -598,7 +598,6 @@ fn key_button(key: KeyEvent) -> Option<Button> {
     if is_ctrl(key) {
         return (key.code == KeyCode::Char('c')).then_some(Button::Quit);
     }
-
     match key.code {
         KeyCode::Char('q') => Some(Button::Quit),
         KeyCode::Char('s') => Some(Button::Start),

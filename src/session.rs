@@ -187,6 +187,38 @@ impl Session {
         }
     }
 
+    fn apply(&mut self, update: Update) {
+        match update {
+            Update::Status(status) => self.app.set_status(*status),
+            Update::Projects => {
+                if let Some(action) = self.app.set_projects(on_this_machine(self.library.projects())) {
+                    self.perform(action);
+                }
+            }
+            Update::ActionFailed(message) => self.app.message = Some(message),
+            Update::LogOpened(service_id, lines) if self.followed_id == Some(service_id) => {
+                self.app.log.replace(&lines);
+            }
+            Update::LogLines(service_id, lines) if self.followed_id == Some(service_id) => {
+                self.app.log.append(&lines);
+            }
+            Update::LogOpened(..) | Update::LogLines(..) => {}
+            Update::Saved(saved) => self.finish_saving(saved),
+            Update::Scanned(folder, found) => self.finish_scan(&folder, found),
+            Update::SecretRead(layer, name, value) => self.finish_reading(layer, &name, value),
+            Update::Disconnected(Some(problem)) => {
+                self.is_connected = false;
+                self.app.message = Some(problem);
+            }
+            Update::Disconnected(None) => {
+                if !self.is_connected {
+                    self.is_connected = true;
+                    self.app.message = None;
+                }
+            }
+        }
+    }
+
     fn finish_saving(&mut self, saved: Result<Saved, String>) {
         let saved = match saved {
             Ok(saved) => saved,
@@ -235,38 +267,6 @@ impl Session {
                 editor.form.tables().into_iter().for_each(|table| table.secret_read(layer, name, &value));
             }
             Err(problem) => editor.error = Some(problem),
-        }
-    }
-
-    fn apply(&mut self, update: Update) {
-        match update {
-            Update::Status(status) => self.app.set_status(*status),
-            Update::Projects => {
-                if let Some(action) = self.app.set_projects(on_this_machine(self.library.projects())) {
-                    self.perform(action);
-                }
-            }
-            Update::ActionFailed(message) => self.app.message = Some(message),
-            Update::LogOpened(service_id, lines) if self.followed_id == Some(service_id) => {
-                self.app.log.replace(&lines);
-            }
-            Update::LogLines(service_id, lines) if self.followed_id == Some(service_id) => {
-                self.app.log.append(&lines);
-            }
-            Update::LogOpened(..) | Update::LogLines(..) => {}
-            Update::Saved(saved) => self.finish_saving(saved),
-            Update::Scanned(folder, found) => self.finish_scan(&folder, found),
-            Update::SecretRead(layer, name, value) => self.finish_reading(layer, &name, value),
-            Update::Disconnected(Some(problem)) => {
-                self.is_connected = false;
-                self.app.message = Some(problem);
-            }
-            Update::Disconnected(None) => {
-                if !self.is_connected {
-                    self.is_connected = true;
-                    self.app.message = None;
-                }
-            }
         }
     }
 }

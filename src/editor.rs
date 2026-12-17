@@ -118,30 +118,27 @@ pub enum Request {
 
 impl Editor {
     pub fn new_service(project: &Project) -> Editor {
-        Editor::new(Form::Service(Box::new(ServiceForm::new(project, None))), CellId::Name)
+        Editor::new(Form::Service(Box::new(ServiceForm::new(project, None))))
     }
 
     pub fn edit_service(project: &Project, service: &Service) -> Editor {
-        Editor::new(Form::Service(Box::new(ServiceForm::new(project, Some(service)))), CellId::Name)
+        Editor::new(Form::Service(Box::new(ServiceForm::new(project, Some(service)))))
     }
 
     pub fn new_project(projects: &[Project]) -> Editor {
-        Editor::new(Form::Project(Box::new(ProjectForm::new(projects, None))), CellId::Folder)
+        Editor::new(Form::Project(Box::new(ProjectForm::new(projects, None))))
     }
 
     pub fn edit_project(projects: &[Project], project: &Project) -> Editor {
-        Editor::new(Form::Project(Box::new(ProjectForm::new(projects, Some(project)))), CellId::Folder)
+        Editor::new(Form::Project(Box::new(ProjectForm::new(projects, Some(project)))))
     }
 
     pub fn environment(project: &Project) -> Editor {
-        let form = EnvironmentForm::new(project);
-        let focus = CellId::AddVariable(form.variables.id);
-        let mut editor = Editor::new(Form::Environment(Box::new(form)), focus);
-        editor.focus = editor.cell_ids()[0];
-        editor
+        Editor::new(Form::Environment(Box::new(EnvironmentForm::new(project))))
     }
 
-    fn new(form: Form, focus: CellId) -> Editor {
+    fn new(form: Form) -> Editor {
+        let focus = *form.rows_of_ids().iter().flatten().next().expect("every form has a cell to focus");
         Editor {
             form,
             focus,
@@ -221,26 +218,14 @@ impl Editor {
 
     /// Moves to the first cell of the next or previous row that has any.
     fn step_row(&mut self, step: isize) -> Option<Action> {
-        let rows: Vec<Vec<CellId>> = self.rows_of_ids();
+        let rows: Vec<Vec<CellId>> = self.form.rows_of_ids();
         let index = rows.iter().position(|ids| ids.contains(&self.focus)).unwrap_or_default();
         let next = index.checked_add_signed(step).filter(|index| *index < rows.len())?;
         self.focus_on(rows[next][0])
     }
 
     fn cell_ids(&self) -> Vec<CellId> {
-        self.rows_of_ids().concat()
-    }
-
-    fn rows_of_ids(&self) -> Vec<Vec<CellId>> {
-        let rows = self.form.fields().rows();
-        rows.iter()
-            .filter_map(|row| match row {
-                Row::Cells(_, cells) => {
-                    Some(cells.iter().filter(|cell| cell.can_focus()).map(|cell| cell.id).collect())
-                }
-                Row::Heading(..) | Row::Note(_) | Row::Gap => None,
-            })
-            .collect()
+        self.form.rows_of_ids().concat()
     }
 
     fn focus_on(&mut self, id: CellId) -> Option<Action> {
@@ -330,6 +315,19 @@ impl Editor {
 }
 
 impl Form {
+    /// The cells of each row that can have the focus.
+    fn rows_of_ids(&self) -> Vec<Vec<CellId>> {
+        let rows = self.fields().rows();
+        rows.iter()
+            .filter_map(|row| match row {
+                Row::Cells(_, cells) => {
+                    Some(cells.iter().filter(|cell| cell.can_focus()).map(|cell| cell.id).collect())
+                }
+                Row::Heading(..) | Row::Note(_) | Row::Gap => None,
+            })
+            .collect()
+    }
+
     pub fn fields(&self) -> &dyn Fields {
         match self {
             Form::Service(form) => form.as_ref(),

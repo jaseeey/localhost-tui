@@ -7,7 +7,7 @@ use localhost_core::remote::{Client, shared};
 use localhost_core::{Link, LocalhostError, ProjectLibrary, ServiceManagerOptions, Targets};
 
 /// The localhost release whose library, and so whose protocol, this program is built with.
-pub const SUPPORTED_VERSION: &str = "0.6.1";
+const SUPPORTED_VERSION: &str = "0.6.1";
 
 /// Makes the command that starts the daemon of a storage root, or `None` if localhost isn't installed.
 pub type DaemonCommand = fn(&Path) -> Option<Command>;
@@ -53,7 +53,7 @@ fn installed_localhost() -> Option<PathBuf> {
 }
 
 /// The `localhost` command, on `path` or in `~/.local/bin`, which a systemd user service may not have on its `PATH`.
-pub fn find_localhost(path: Option<&OsStr>, home: &Path) -> Option<PathBuf> {
+fn find_localhost(path: Option<&OsStr>, home: &Path) -> Option<PathBuf> {
     path.map(|path| std::env::split_paths(path).collect::<Vec<_>>())
         .unwrap_or_default()
         .into_iter()

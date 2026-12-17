@@ -137,9 +137,15 @@ pub fn text_height(line: &Line, width: u16) -> u16 {
 fn draw_projects(frame: &mut Frame, app: &mut App, area: Rect) {
     let rows: Vec<Row> = app.projects().iter().map(|project| Row::new([project.name.clone()])).collect();
     let table = Table::new(rows, [Constraint::Fill(1)]);
-    let selected = app.project_index();
-    let (inner, offset) =
-        draw_list(frame, app, area, Pane::Projects, table, selected, app.regions.project_offset, "No projects yet");
+    let list = List {
+        pane: Pane::Projects,
+        title: " Projects ",
+        row_count: app.projects().len(),
+        selected: app.project_index(),
+        offset: app.regions.project_offset,
+        empty_text: "No projects yet",
+    };
+    let (inner, offset) = draw_list(frame, app, area, table, list);
     app.regions.projects = inner;
     app.regions.project_offset = offset;
 }
@@ -163,27 +169,34 @@ fn draw_services(frame: &mut Frame, app: &mut App, area: Rect) {
         .collect();
     let table =
         Table::new(rows, [Constraint::Length(1), Constraint::Fill(1), Constraint::Length(8), Constraint::Length(6)]);
-    let selected = app.service_index();
-    let (inner, offset) =
-        draw_list(frame, app, area, Pane::Services, table, selected, app.regions.service_offset, "No services");
+    let list = List {
+        pane: Pane::Services,
+        title: SERVICES_TITLE,
+        row_count: services.len(),
+        selected: app.service_index(),
+        offset: app.regions.service_offset,
+        empty_text: "No services",
+    };
+    let (inner, offset) = draw_list(frame, app, area, table, list);
     app.regions.services = inner;
     app.regions.service_offset = offset;
     draw_keep_alive(frame, app, area);
 }
 
-/// Draws a list in its frame, scrolled so the selection shows. Returns its area inside the border and its first row.
-#[allow(clippy::too_many_arguments)]
-fn draw_list(
-    frame: &mut Frame,
-    app: &mut App,
-    area: Rect,
+/// A list to draw, apart from its rows.
+struct List {
     pane: Pane,
-    table: Table,
+    title: &'static str,
+    row_count: usize,
     selected: Option<usize>,
+    /// The first row shown last time.
     offset: usize,
     empty_text: &'static str,
-) -> (Rect, usize) {
-    let title = if pane == Pane::Projects { " Projects " } else { SERVICES_TITLE };
+}
+
+/// Draws a list in its frame, scrolled so the selection shows. Returns its area inside the border and its first row.
+fn draw_list(frame: &mut Frame, app: &mut App, area: Rect, table: Table, list: List) -> (Rect, usize) {
+    let List { pane, title, row_count, selected, offset, empty_text } = list;
     let block = pane_block(app, pane, title.into());
     let inner = block.inner(area);
     if selected.is_none() {
@@ -191,11 +204,6 @@ fn draw_list(
         return (inner, 0);
     }
     let highlight = if app.focus == pane { Style::new().fg(Color::Black).bg(Color::Cyan) } else { Style::new().bold() };
-    let row_count = if pane == Pane::Projects {
-        app.projects().len()
-    } else {
-        app.selected_project().map_or(0, |project| project.services.len())
-    };
     let table = table.block(block).row_highlight_style(highlight).highlight_symbol("› ");
     let mut state = TableState::new().with_offset(offset).with_selected(selected);
     frame.render_stateful_widget(table, area, &mut state);
@@ -297,7 +305,7 @@ fn describe_question(app: &App, question: Question) -> String {
 
 /// Asks a yes or no question over the screen.
 pub fn draw_question(frame: &mut Frame, app: &mut App, area: Rect, question: &str) {
-    let question = Line::from(question.to_string());
+    let question = Line::from(question);
     let width = (question.width() as u16 + 4).min(QUESTION_WIDTH).min(area.width);
     let height = text_height(&question, width.saturating_sub(4));
     let popup = area.centered(Constraint::Length(width), Constraint::Length(height + 4));
