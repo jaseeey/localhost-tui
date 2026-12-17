@@ -4,25 +4,12 @@ mod common;
 
 use std::sync::Arc;
 
-use common::{Daemon, PATIENCE, open_library};
+use common::{Daemon, PATIENCE, open, open_library, until};
 use localhost_core::remote::Client;
 use localhost_core::{Origin, Project, ProjectChanges, ServiceChanges, ServiceState, VariableInput, VariableLayer};
 use localhost_tui::app::{Action, App, Pane};
 use localhost_tui::session::Session;
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-
-async fn open(daemon: &Daemon) -> Session {
-    Session::open(Arc::new(open_library(daemon.root())), daemon.root(), |_| None).await.unwrap()
-}
-
-async fn until(session: &mut Session, what: &str, mut condition: impl FnMut(&mut App) -> bool) {
-    let met = async {
-        while !condition(&mut session.app) {
-            session.next().await;
-        }
-    };
-    tokio::time::timeout(PATIENCE, met).await.unwrap_or_else(|_| panic!("never happened: {what}"));
-}
 
 fn press(session: &mut Session, code: KeyCode) {
     press_with(session, code, KeyModifiers::NONE);

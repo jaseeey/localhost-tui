@@ -1,26 +1,9 @@
 mod common;
 
-use std::sync::Arc;
-
-use common::{Daemon, PATIENCE, open_library, wait_for};
+use common::{Daemon, open, until, wait_for};
 use localhost_core::remote::Client;
 use localhost_core::{Id, Origin, ServiceState};
 use localhost_tui::app::{Action, App};
-use localhost_tui::session::Session;
-
-async fn open(daemon: &Daemon) -> Session {
-    Session::open(Arc::new(open_library(daemon.root())), daemon.root(), |_| None).await.unwrap()
-}
-
-/// Applies updates until `condition` holds.
-async fn until(session: &mut Session, what: &str, mut condition: impl FnMut(&mut App) -> bool) {
-    let met = async {
-        while !condition(&mut session.app) {
-            session.next().await;
-        }
-    };
-    tokio::time::timeout(PATIENCE, met).await.unwrap_or_else(|_| panic!("never happened: {what}"));
-}
 
 fn state(app: &App, service_id: Id) -> ServiceState {
     app.status(service_id).state

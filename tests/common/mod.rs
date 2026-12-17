@@ -9,6 +9,8 @@ use localhost_core::{
     Id, Key, MemorySecretStore, NewService, Origin, Project, ProjectLibrary, ServiceManagerOptions, ServiceState,
     StopPolicy,
 };
+use localhost_tui::app::App;
+use localhost_tui::session::Session;
 use tempfile::TempDir;
 use tokio::runtime::Runtime;
 use tokio::sync::oneshot;
@@ -108,6 +110,21 @@ impl Drop for Daemon {
 pub fn open_library(root: &Path) -> ProjectLibrary {
     std::fs::create_dir_all(root).unwrap();
     ProjectLibrary::open(root, Arc::new(MemorySecretStore::new())).map_err(|err| err.message()).unwrap()
+}
+
+/// The interface's session with `daemon`.
+pub async fn open(daemon: &Daemon) -> Session {
+    Session::open(Arc::new(open_library(daemon.root())), daemon.root(), |_| None).await.unwrap()
+}
+
+/// Applies updates until `condition` holds.
+pub async fn until(session: &mut Session, what: &str, mut condition: impl FnMut(&mut App) -> bool) {
+    let met = async {
+        while !condition(&mut session.app) {
+            session.next().await;
+        }
+    };
+    tokio::time::timeout(PATIENCE, met).await.unwrap_or_else(|_| panic!("never happened: {what}"));
 }
 
 pub async fn wait_for(remote: &Remote, service_id: Id, state: ServiceState) {
