@@ -65,6 +65,14 @@ With [Rust](https://rustup.rs) 1.90 or later:
 cargo install --locked --git https://github.com/jaseeey/localhost-tui
 ```
 
+Or clone it and run it from there:
+
+```sh
+git clone https://github.com/jaseeey/localhost-tui
+cd localhost-tui
+cargo run --release --locked
+```
+
 ### Updating
 
 Install it again the same way. The packages aren't in a repository, so your system's own updates don't include them.
